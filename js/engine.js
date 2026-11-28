@@ -57,7 +57,7 @@
       name, ai: !!ai,
       hp: RULES.maxHp, shield: 0, mana: RULES.startMana,
       statuses: {}, creature: null,
-      deck: deckIds.slice(), hand: [], discard: [],
+      deck: deckIds.slice(), hand: [],
       neutralized: false,
     };
   }
@@ -498,15 +498,15 @@
         }
       }
     });
-    p.hand.forEach((cid, hi) => { if (p.hand.indexOf(cid) === hi) moves.push({ type: 'discard', handIndex: hi }); });
     moves.push({ type: 'pass' });
     return moves;
   }
 
+  // Сбросов нет: если ни одно плетение в руке не по карману даже в своей зоне, маг истощён
   function isExhausted(p) {
     if (p.mana <= 0) return true;
-    if (p.hand.length === 0 && p.deck.length === 0) return true;
-    const cheapest = Math.min(...p.hand.concat(p.deck).map((id) => CARD_BY_ID[id].cost));
+    if (p.hand.length === 0) return true;
+    const cheapest = Math.min(...p.hand.map((id) => CARD_BY_ID[id].cost));
     return cheapest > p.mana;
   }
 
@@ -530,16 +530,10 @@
       state.passes = 0;
       log(state, `${p.name} сплетает «${card.name}», −${cost.total} маны.`, 'move');
       resolveAround(state, tile, pi);
-    } else if (move.type === 'discard') {
-      const cid = p.hand.splice(move.handIndex, 1)[0];
-      if (!cid) return false;
-      p.discard.push(cid);
-      state.passes = 0;
-      log(state, `${p.name} сбрасывает «${CARD_BY_ID[cid].name}».`, 'move');
-    } else {
+    } else if (move.type === 'pass') {
       state.passes++;
       log(state, `${p.name} пасует.`, 'move');
-    }
+    } else return false; // сбросов нет
     if (p.hand.length < RULES.handSize) draw(p, RULES.handSize - p.hand.length);
     if (!checkEnd(state)) endTurn(state);
     return true;

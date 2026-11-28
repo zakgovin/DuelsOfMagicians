@@ -11,7 +11,7 @@ function test(name, fn) {
   catch (e) { console.log('  ✗ ' + name); console.log(e); process.exitCode = 1; }
 }
 
-// Поле 14×8: игрок 0 снизу (ряд 7 — его ближний), игрок 1 сверху (ряд 0).
+// Поле 9×13 (вертикаль × горизонталь): игрок 0 снизу (ряд 8 — его ближний), игрок 1 сверху (ряд 0).
 function game(options) {
   return E.createGame({
     decks: [D.PRESET_DECKS.pyro.cards, D.PRESET_DECKS.cryo.cards],
@@ -41,11 +41,11 @@ test('готовые колоды полные, лимит копий соблю
   }
 });
 
-test('доплата за дальность считается от своего края', () => {
+test('доплата: 3 ряда бесплатно, дальше каждый ряд +1', () => {
   const s = game();
-  assert.deepStrictEqual([7, 5, 4, 3, 2, 0].map((y) => E.zoneSurcharge(s, 0, y)), [0, 0, 1, 1, 2, 2]);
-  assert.deepStrictEqual([0, 2, 3, 4, 5, 7].map((y) => E.zoneSurcharge(s, 1, y)), [0, 0, 1, 1, 2, 2]);
-  assert.strictEqual(E.placeCost(s, 0, 'a_strike_l', 0).total, 3);
+  assert.deepStrictEqual([8, 6, 5, 4, 3, 0].map((y) => E.zoneSurcharge(s, 0, y)), [0, 0, 1, 2, 3, 6]);
+  assert.deepStrictEqual([0, 2, 3, 4, 5, 8].map((y) => E.zoneSurcharge(s, 1, y)), [0, 0, 1, 2, 3, 6]);
+  assert.strictEqual(E.placeCost(s, 0, 'a_strike_l', 0).total, 7);
 });
 
 test('фокус стреляет в сторону, противоположную связи', () => {
@@ -55,9 +55,9 @@ test('фокус стреляет в сторону, противоположн�
 
 test('удар с фокусом вверх попадает в верхнего мага', () => {
   const s = game();
-  place(s, 'a_strike_l', 5, 7, 0); // связь вниз упирается в край, вверх открыта
+  place(s, 'a_strike_l', 5, 8, 0); // связь вниз упирается в край, вверх открыта
   pass(s);
-  place(s, 'f_plain', 5, 6, UP);   // замыкает узор из 2 плетений, мощь 2
+  place(s, 'f_plain', 5, 7, UP);   // замыкает узор из 2 плетений, мощь 2
   assert.strictEqual(hp(s, 1), MAX - 2);
   assert.strictEqual(hp(s, 0), MAX);
 });
@@ -76,14 +76,14 @@ test('сплав Огонь + Земля = Магма: урон и сожжён�
   const s = game();
   place(s, 'e_earth_l', 8, 0, 0);     // чужое плетение на траектории (связь вверх в край, вниз открыта)
   pass(s);
-  place(s, 'x_firestrike', 6, 7, 0);  // удар+огонь, вниз в край
+  place(s, 'x_firestrike', 6, 8, 0);  // удар+огонь, вниз в край
   pass(s);
-  place(s, 'e_earth_c', 6, 6, 2);     // угол S+W → связь вниз к удару и влево
+  place(s, 'e_earth_c', 6, 7, 2);     // угол S+W → связь вниз к удару и влево
   pass(s);
   // угол: rot2 даёт S|W. Замыкаем влево фокусом, смотрящим вверх? Фокус должен быть концом: ставим на (5,6) со связью E (rot 1 → W? проверяем ниже)
   const rotE = [0, 1, 2, 3].find((r) => E.rotateMask(1, r) === 2);
   const s2 = E.clone(s);
-  place(s2, 'f_plain', 5, 6, rotE); // связь вправо → стреляет влево, мимо
+  place(s2, 'f_plain', 5, 7, rotE); // связь вправо → стреляет влево, мимо
   const last = s2.log.filter((l) => l.kind === 'spell').pop().text;
   assert(/Магма/.test(last), last);
   assert(/улетает за край/.test(last), last);
@@ -94,11 +94,11 @@ test('Магма вверх сжигает плетения на своём пу
   const s = game();
   place(s, 'e_earth_l', 4, 1, 0);       // посторонний узор на пути (N+S)
   pass(s);
-  place(s, 'x_firestrike', 4, 7, 0);    // N+S, низ в край
+  place(s, 'x_firestrike', 4, 8, 0);    // N+S, низ в край
   pass(s);
-  place(s, 'e_earth_l', 4, 6, 0);       // N+S
+  place(s, 'e_earth_l', 4, 7, 0);       // N+S
   pass(s);
-  place(s, 'f_plain', 4, 5, UP);        // узор 3: удар, огонь, земля, фокус вверх
+  place(s, 'f_plain', 4, 6, UP);        // узор 3: удар, огонь, земля, фокус вверх
   // мощь 4 + 2 = 6 урона, и горение тикает в начале хода верхнего
   assert.strictEqual(hp(s, 1), MAX - 7);
   assert.strictEqual(E.cell(s, 4, 1), null, 'плетение на пути сожжено');
@@ -107,46 +107,46 @@ test('Магма вверх сжигает плетения на своём пу
 
 test('два разных действия — нестабильный узор взрывается без урона', () => {
   const s = game();
-  place(s, 'e_fire_l', 9, 4, 1);        // посторонний сосед (E+W)
+  place(s, 'e_fire_l', 9, 5, 1);        // посторонний сосед (E+W)
   pass(s);
-  place(s, 'a_strike_l', 9, 7, 0);
+  place(s, 'a_strike_l', 9, 8, 0);
   pass(s);
-  place(s, 'a_ward_l', 9, 6, 0);
+  place(s, 'a_ward_l', 9, 7, 0);
   pass(s);
-  place(s, 'f_plain', 9, 5, UP);
+  place(s, 'f_plain', 9, 6, UP);
   assert.strictEqual(hp(s, 1), MAX);
-  assert.strictEqual(E.cell(s, 9, 7), null);
-  assert.strictEqual(E.cell(s, 9, 4), null, 'сосед снесён взрывом');
+  assert.strictEqual(E.cell(s, 9, 8), null);
+  assert.strictEqual(E.cell(s, 9, 5), null, 'сосед снесён взрывом');
   assert(/взрывается/.test(s.log.filter((l) => l.kind === 'spell').pop().text));
 });
 
 test('молния по мокрому — удвоение и оглушение', () => {
   const s = game();
   s.players[1].statuses.wet = 3;
-  place(s, 'x_shock', 2, 7, 0);   // угол N+E: вниз — глухо (край), вправо открыто
+  place(s, 'x_shock', 2, 8, 0);   // угол N+E: вниз — глухо (край), вправо открыто
   pass(s);
   const rotW = [0, 1, 2, 3].find((r) => E.rotateMask(1, r) === 8);
-  place(s, 'f_plain', 3, 7, rotW); // фокус со связью влево — стреляет вправо: мимо
+  place(s, 'f_plain', 3, 8, rotW); // фокус со связью влево — стреляет вправо: мимо
   // поэтому проверим отдельный узор вверх
   const t = game();
   t.players[1].statuses.wet = 3;
-  place(t, 'x_shock', 2, 7, 3);   // угол, повернутый так, чтобы связи были N и W? проверяем через маску
+  place(t, 'x_shock', 2, 8, 3);   // угол, повернутый так, чтобы связи были N и W? проверяем через маску
   assert.strictEqual(E.rotateMask(3, 3), 9); // N|W
   pass(t);
   const rotE = [0, 1, 2, 3].find((r) => E.rotateMask(1, r) === 2);
-  place(t, 'n_line', 1, 7, 1);    // E+W: связь влево — в «Нить» слева? ставим конец
+  place(t, 'n_line', 1, 8, 1);    // E+W: связь влево — в «Нить» слева? ставим конец
   pass(t);
-  place(t, 'f_plain', 0, 7, rotE); // связь вправо: стреляет влево — мимо; нужен фокус вверх
+  place(t, 'f_plain', 0, 8, rotE); // связь вправо: стреляет влево — мимо; нужен фокус вверх
   // Узор уже замкнут, но фокус смотрел влево — молния не попала
   assert.strictEqual(hp(t, 1), MAX);
   // Правильный вариант: фокус над шоковым узлом
   const u = game();
   u.players[1].statuses.wet = 3;
-  place(u, 'x_shock', 2, 7, 3);    // N|W
+  place(u, 'x_shock', 2, 8, 3);    // N|W
   pass(u);
-  place(u, 'f_plain', 2, 6, UP);   // сверху, стреляет вверх
+  place(u, 'f_plain', 2, 7, UP);   // сверху, стреляет вверх
   pass(u);
-  place(u, 'f_plain', 1, 7, rotE); // слева замыкает связь W, стреляет влево (второй луч мимо)
+  place(u, 'f_plain', 1, 8, rotE); // слева замыкает связь W, стреляет влево (второй луч мимо)
   // узор 3 → мощь 4, два фокуса → по 2; молния +1 = 3, по мокрому ×2 = 6
   assert.strictEqual(hp(u, 1), MAX - 6);
   assert(u.players[1].statuses.stun || u.current === 0);
@@ -155,11 +155,11 @@ test('молния по мокрому — удвоение и оглушени�
 test('Оковы замораживают, повторные Оковы превращают в статую', () => {
   const s = game();
   const okovy = () => {
-    place(s, 'e_ice_l', 11, 7, 0);
+    place(s, 'e_ice_l', 11, 8, 0);
     pass(s);
-    place(s, 'e_water_l', 11, 6, 0);
+    place(s, 'e_water_l', 11, 7, 0);
     pass(s);
-    place(s, 'f_plain', 11, 5, UP);
+    place(s, 'f_plain', 11, 6, UP);
   };
   okovy();
   // верхний заморожен — его ход пропущен, снова ходит нижний
@@ -167,23 +167,29 @@ test('Оковы замораживают, повторные Оковы пре�
   assert(!s.players[1].neutralized);
   // переносим заморозку вручную (она снята пропуском хода) и бьём снова в другом столбце
   s.players[1].statuses.frozen = 1;
-  place(s, 'e_ice_l', 12, 7, 0);
+  place(s, 'e_ice_l', 12, 8, 0);
   pass(s);
   s.players[1].statuses.frozen = 1;
-  place(s, 'e_water_l', 12, 6, 0);
+  place(s, 'e_water_l', 12, 7, 0);
   s.players[1].statuses.frozen = 1;
   pass(s);
   s.players[1].statuses.frozen = 1;
-  place(s, 'f_plain', 12, 5, UP);
+  place(s, 'f_plain', 12, 6, UP);
   assert(s.players[1].neutralized);
   assert.strictEqual(s.winner, 0);
 });
 
+test('сбросов нет: ход «сброс» отклоняется и не предлагается', () => {
+  const s = game();
+  assert.strictEqual(E.applyMove(s, { type: 'discard', handIndex: 0 }), false);
+  assert(E.legalMoves(s).every((m) => m.type !== 'discard'));
+});
+
 test('прогноз не меняет состояние', () => {
   const s = game();
-  place(s, 'a_strike_l', 5, 7, 0);
+  place(s, 'a_strike_l', 5, 8, 0);
   const before = JSON.stringify(s);
-  const g = E.groupOf(s, E.cell(s, 5, 7));
+  const g = E.groupOf(s, E.cell(s, 5, 8));
   const fc = E.forecast(s, g);
   assert.strictEqual(fc.r.kind, 'fizzle');
   assert.strictEqual(JSON.stringify(s), before);
@@ -191,10 +197,10 @@ test('прогноз не меняет состояние', () => {
 
 test('режим очистки освобождает ячейки', () => {
   const s = game({ burnMode: 'clear' });
-  place(s, 'a_strike_l', 5, 7, 0);
+  place(s, 'a_strike_l', 5, 8, 0);
   pass(s);
-  place(s, 'f_plain', 5, 6, UP);
-  assert.strictEqual(E.cell(s, 5, 7), null);
+  place(s, 'f_plain', 5, 7, UP);
+  assert.strictEqual(E.cell(s, 5, 8), null);
 });
 
 // Детерминированный «случайный» игрок

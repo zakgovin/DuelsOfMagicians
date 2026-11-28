@@ -124,10 +124,7 @@
       s.quiet = true;
       ENG.applyMove(s, mv);
       let score = evaluate(s, me);
-      if (mv.type === 'discard') {
-        const card = CARD_BY_ID[state.players[me].hand[mv.handIndex]];
-        score -= 0.3 + (card.comps.length ? 0.2 : 0);
-      } else if (mv.type === 'pass') score -= 3;
+      if (mv.type === 'pass') score -= 3;
       score += (Math.random() - 0.5) * noise;
       if (score > bestScore) { bestScore = score; best = mv; }
     }
