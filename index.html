@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Duels of Magicians</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="app">
+    <!-- Меню -->
+    <section id="screen-menu" class="screen active">
+      <div class="menu-card">
+        <h1>Duels of Magicians</h1>
+        <p class="subtitle">Сплетайте узоры. Замыкайте заклинания. Ломайте чужие плетения.</p>
+
+        <div class="menu-grid">
+          <div class="field">
+            <label>Режим</label>
+            <div class="seg" id="opt-mode">
+              <button data-v="ai" class="on">Против ИИ</button>
+              <button data-v="hotseat">Hotseat (2 игрока)</button>
+            </div>
+          </div>
+
+          <div class="players">
+            <div class="pcfg p0">
+              <label>Игрок 1</label>
+              <input id="name-0" value="Маг Аметист" maxlength="20">
+              <select id="deck-0"></select>
+              <button class="ghost small" data-build="0">Собрать колоду…</button>
+            </div>
+            <div class="pcfg p1">
+              <label id="label-1">ИИ</label>
+              <input id="name-1" value="Маг Янтарь" maxlength="20">
+              <select id="deck-1"></select>
+              <button class="ghost small" data-build="1">Собрать колоду…</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Совпадение связей <span class="hint" title="Строгое: сторона, касающаяся активного плетения, должна совпадать (связь к связи). Свободное: можно ставить куда угодно, несовпавшая связь глушится.">?</span></label>
+            <div class="seg" id="opt-match">
+              <button data-v="strict" class="on">Строгое</button>
+              <button data-v="loose">Свободное</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>Выгоревшие плетения <span class="hint" title="Что происходит с ячейками после срабатывания заклинания.">?</span></label>
+            <div class="seg" id="opt-burn">
+              <button data-v="inactive" class="on">Остаются</button>
+              <button data-v="clear">Очищаются</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="menu-actions">
+          <button id="btn-start" class="primary">Начать дуэль</button>
+          <button id="btn-rules" class="ghost">Правила</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Конструктор колоды -->
+    <section id="screen-builder" class="screen">
+      <header class="bar">
+        <button class="ghost small" id="builder-back">← Назад</button>
+        <h2>Колода: <span id="builder-who"></span></h2>
+        <div class="bar-right">
+          <select id="builder-preset"></select>
+          <span id="builder-count" class="pill"></span>
+          <button class="primary small" id="builder-save">Сохранить</button>
+        </div>
+      </header>
+      <div class="builder-body">
+        <div class="filters" id="builder-filters">
+          <button data-f="all" class="on">Все</button>
+          <button data-f="action">Действия</button>
+          <button data-f="essence">Сущности</button>
+          <button data-f="target">Цели</button>
+          <button data-f="combo">Комбо</button>
+        </div>
+        <div id="collection" class="collection"></div>
+      </div>
+    </section>
+
+    <!-- Игра -->
+    <section id="screen-game" class="screen">
+      <header class="bar">
+        <button class="ghost small" id="btn-menu">☰ Меню</button>
+        <div id="turn-label" class="turn-label"></div>
+        <div class="bar-right">
+          <button class="ghost small" id="btn-help">?</button>
+        </div>
+      </header>
+      <div class="game-body">
+        <aside class="mage-panel" id="mage-0"></aside>
+        <div class="board-wrap">
+          <div id="board" class="board"></div>
+          <div id="info" class="info">Выберите плетение в руке.</div>
+        </div>
+        <aside class="mage-panel" id="mage-1"></aside>
+        <aside class="log-panel">
+          <h3>Хроника</h3>
+          <div id="log" class="log"></div>
+        </aside>
+      </div>
+      <footer class="hand-bar">
+        <div id="hand" class="hand"></div>
+        <div class="hand-actions">
+          <button id="btn-rotate" class="ghost" title="Повернуть (R / правый клик)">⟳ Повернуть</button>
+          <button id="btn-discard" class="ghost">Сбросить</button>
+          <button id="btn-pass" class="ghost">Пас</button>
+        </div>
+      </footer>
+    </section>
+
+    <!-- Оверлеи -->
+    <div id="overlay" class="overlay hidden"><div class="overlay-card" id="overlay-card"></div></div>
+  </div>
+
+  <script src="js/cards.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/ui.js"></script>
+</body>
+</html>
