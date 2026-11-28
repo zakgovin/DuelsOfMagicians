@@ -5,6 +5,10 @@ const D = require('../js/cards.js');
 const E = require('../js/engine.js');
 const AI = require('../js/ai.js');
 
+// Тесты проверяют механику; множитель урона Удара — число баланса, фиксируем его = 1
+const STRIKE_MUL = D.RULES.strikeMul;
+D.RULES.strikeMul = 1;
+
 let passed = 0;
 function test(name, fn) {
   try { fn(); passed++; console.log('  ✓ ' + name); }
@@ -142,6 +146,46 @@ test('в начале своего хода маг восстанавливае�
   s.players[0].mana = 5;
   pass(s); s.passes = 0; pass(s);
   assert.strictEqual(s.players[0].mana, 5 + D.RULES.manaPerTurn);
+});
+
+test('урон Удара = мощь × множитель (округление вверх)', () => {
+  D.RULES.strikeMul = STRIKE_MUL;
+  try {
+    const s = game();
+    place(s, 'a_strike_l', 5, 8, 0);
+    pass(s);
+    place(s, 'f_plain', 5, 7, UP);     // мощь 2
+    assert.strictEqual(hp(s, 1), MAX - Math.ceil(2 * STRIKE_MUL));
+  } finally { D.RULES.strikeMul = 1; }
+});
+
+test('броня срезает каждый удар; Лёд её раскалывает', () => {
+  const s = game();
+  s.players[1].statuses.armor = 3;
+  place(s, 'a_strike_l', 5, 8, 0);
+  pass(s);
+  place(s, 'f_plain', 5, 7, UP);       // удар 2 − броня 3 → 0
+  assert.strictEqual(hp(s, 1), MAX);
+  const t = game();
+  t.players[1].statuses.armor = 3;
+  place(t, 'x_frostbite', 0, 8, 3);    // удар + лёд, угол N|W
+  pass(t);
+  place(t, 'f_plain', 0, 7, UP);       // лёд раскалывает броню: 2 + 2 = 4
+  assert.strictEqual(hp(t, 1), MAX - 4);
+  assert(!t.players[1].statuses.armor);
+});
+
+test('пепел: при пустой колоде Прозрение замешивает выгоревшие плетения обратно', () => {
+  const s = game();
+  const me = s.players[0];
+  place(s, 'a_insight_l', 2, 7, 0);
+  pass(s);
+  place(s, 'n_end', 2, 6, 2);
+  pass(s);
+  me.deck = []; me.ash = ['a_strike_l', 'n_end', 'f_plain'];
+  place(s, 'f_plain', 2, 8, DOWN);
+  assert(/замешан в колоду/.test(s.log.filter((l) => l.kind === 'spell').pop().text));
+  assert(me.hand.length >= 2);
 });
 
 test('два разных действия — нестабильный узор взрывается без урона', () => {

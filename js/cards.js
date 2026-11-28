@@ -24,6 +24,13 @@
     pastRounds: 2,        // Откат: на сколько раундов назад
     mireDuration: 3,
     blindDuration: 2,
+    strikeMul: 1.5,       // урон Удара = мощь × это число (с округлением вверх)
+    extinguishShare: 0.5, // луч гасит до (мощь луча × это число) плетений на пути
+    actionConflict: 'explode', // 'explode' | 'majority' (эксперимент)
+    armorPerHit: 3,
+    armorBreakPower: 8,   // удар лучом такой мощи и больше раскалывает броню       // Броня: на столько уменьшается каждый удар
+    armorDuration: 8,     // и столько ходов держится
+    armorThorns: 1,       // шипы брони: столько урона получает ударивший за каждый удар
     // Узор меньше этого размера не накладывает статусов
     minStatusSize: 2,
     // Противоположные стихии гасят друг друга попарно; Вода нейтральна
@@ -41,16 +48,16 @@
 
   const COMPONENTS = {
     // Действия — форма заклинания
-    strike: { kind: 'action', name: 'Удар', glyph: '⚔', desc: 'урон = мощь' },
-    ward:   { kind: 'action', name: 'Щит', glyph: '⛨', desc: 'щит = мощь' },
+    strike: { kind: 'action', name: 'Удар', glyph: '⚔', desc: 'урон = мощь × 1,5' },
+    ward:   { kind: 'action', name: 'Щит', glyph: '⛨', desc: 'щит = мощь; со стихией — броня' },
     heal:   { kind: 'action', name: 'Исцеление', glyph: '✚', desc: 'лечит на мощь, снимает статусы' },
     summon: { kind: 'action', name: 'Призыв', glyph: '♞', desc: 'существо, принимающее удары' },
-    insight:{ kind: 'action', name: 'Прозрение', glyph: '◈', desc: 'цель добирает 1 + мощь/3 плетений (+1 за стихию)' },
+    insight:{ kind: 'action', name: 'Прозрение', glyph: '◈', desc: 'пепел цели замешивается в её колоду, затем она добирает 1 + мощь/3 плетений (+1 за стихию)' },
     channel:{ kind: 'action', name: 'Подпитка', glyph: '✺', desc: 'цель восстанавливает мощь + 2 маны (+2 за стихию)' },
     // Сущности — стихия
     fire:   { kind: 'essence', name: 'Огонь', glyph: '🔥', desc: '+2 урона, горение' },
     water:  { kind: 'essence', name: 'Вода', glyph: '💧', desc: 'мокрый' },
-    ice:    { kind: 'essence', name: 'Лёд', glyph: '❄', desc: '+2 урона, ступень холода' },
+    ice:    { kind: 'essence', name: 'Лёд', glyph: '❄', desc: '+2 урона, ступень холода, раскалывает броню' },
     storm:  { kind: 'essence', name: 'Молния', glyph: '⚡', desc: '+2 урона, ×2 по мокрому' },
     earth:  { kind: 'essence', name: 'Земля', glyph: '⛰', desc: '+2 урона, сквозь щит' },
     // Пространство — куда летит (только на концевых плетениях)
@@ -69,7 +76,7 @@
     pure:          { name: 'Чистая магия',  desc: 'урон = мощь' },
     fire:          { name: 'Огонь',          desc: '+2 урона, горение; мокрого не жжёт (пар), растапливает лёд' },
     water:         { name: 'Вода',           desc: 'мокрый, тушит горение' },
-    ice:           { name: 'Лёд',            desc: '+2 урона, лестница холода: озноб → заморожен → ледяная статуя; мокрого сразу замораживает' },
+    ice:           { name: 'Лёд',            desc: '+2 урона, раскалывает броню, лестница холода: озноб → заморожен → ледяная статуя; мокрого сразу замораживает' },
     storm:         { name: 'Молния',         desc: '+2 урона; по мокрому ×2 и оглушение' },
     earth:         { name: 'Земля',          desc: '+2 урона, пробивает щит' },
     'fire+water':  { name: 'Пар',            desc: 'ослепление: следующее плетение цели дороже на 2' },
@@ -121,6 +128,8 @@
     c('a_insight_c','Озарение',         'CORNER', ['insight'], 1),
     c('a_channel_l','Подпитка',         'LINE',   ['channel'], 1),
     c('a_channel_c','Родник силы',      'CORNER', ['channel'], 1),
+    c('a_insight_e','Искра знания',     'END',    ['insight'], 1),
+    c('a_channel_e','Капля силы',       'END',    ['channel'], 1),
     c('a_summon_t', 'Круг призыва',     'TEE',    ['summon'], 2),
     // Сущности
     c('e_fire_l',  'Пламя',         'LINE',   ['fire'], 1),
@@ -162,6 +171,10 @@
     c('x_salamander', 'Зов саламандры', 'CORNER', ['summon', 'fire'], 2),
     c('x_sparkler',   'Зов искровика',  'CORNER', ['summon', 'storm'], 2),
     c('x_deepsight',  'Глубокое знание','LINE',  ['insight', 'water'], 2),
+    c('x_tidewall',   'Водяной заслон', 'LINE',  ['ward', 'water'], 2),
+    c('x_stonescale', 'Каменная чешуя', 'END',   ['ward', 'earth'], 2),
+    c('x_waterveil',  'Водяная завеса', 'END',   ['ward', 'water'], 2),
+    c('x_waterwhip',  'Водяной хлыст',  'LINE',  ['strike', 'water'], 2),
   ];
 
   const CARD_BY_ID = Object.fromEntries(CARDS.map((x) => [x.id, x]));
@@ -176,23 +189,23 @@
   const PRESET_DECKS = {
     pyro: {
       name: 'Пиромант', archetype: 'Агро', desc: 'быстрые огненные дротики, саламандры, Гончая',
-      cards: deck({ f_plain: 4, f_fire: 3, f_seek: 2, x_firedart: 3, x_firestrike: 4, a_strike_l: 3, a_strike_c: 3, e_fire_l: 2, e_earth_l: 2, x_salamander: 3, a_channel_l: 2, n_end: 3, n_corner: 2, a_strike_e: 2, n_line: 2 }),
+      cards: deck({ f_plain: 4, f_fire: 3, f_seek: 1, x_firedart: 3, x_firestrike: 3, a_strike_l: 3, a_strike_c: 3, e_fire_l: 2, e_fire_c: 2, x_salamander: 3, a_channel_l: 2, n_end: 3, n_corner: 2, a_strike_e: 2, n_line: 4 }),
     },
     storm: {
       name: 'Буревестник', archetype: 'Баланс', desc: 'намочить и ударить молнией, искровики',
-      cards: deck({ f_plain: 4, f_storm: 3, a_strike_l: 4, a_strike_c: 3, x_shock: 4, x_stormdart: 3, e_water_l: 3, e_water_c: 2, x_sparkler: 2, a_insight_c: 2, a_channel_l: 1, n_line: 2, n_end: 4, a_strike_e: 3 }),
+      cards: deck({ f_plain: 4, f_storm: 2, a_strike_l: 4, a_strike_c: 3, x_shock: 3, e_storm_l: 2, x_waterwhip: 3, e_water_l: 2, x_sparkler: 2, x_waterveil: 4, x_spring: 2, n_line: 2, n_end: 4, a_strike_e: 3 }),
     },
     cryo: {
       name: 'Криомант', archetype: 'Контроль', desc: 'оковы, ледяной страж, добор и статуя',
-      cards: deck({ f_plain: 4, f_ice: 3, f_fan: 1, x_icewater: 3, x_frostbite: 4, e_ice_l: 3, e_water_l: 3, a_strike_l: 4, a_strike_c: 2, x_iceguard: 2, a_insight_l: 2, a_channel_c: 2, e_ice_e: 2, n_end: 3, n_corner: 2 }),
+      cards: deck({ f_plain: 4, f_ice: 3, f_fan: 1, x_icewater: 2, x_frostbite: 4, x_glacier: 3, e_ice_l: 3, e_water_l: 2, a_strike_l: 4, a_strike_c: 2, x_iceguard: 1, a_insight_e: 3, a_channel_e: 1, e_ice_e: 2, n_end: 3, n_corner: 2 }),
     },
     keeper: {
       name: 'Хранитель', archetype: 'Баланс', desc: 'каменный кулак, голем, щиты и лечение',
-      cards: deck({ f_plain: 4, f_earth: 3, x_earthfist: 4, x_stoneskin: 1, a_strike_t: 3, x_golem: 2, a_strike_l: 4, a_strike_c: 3, x_glacier: 4, x_spring: 1, a_channel_l: 1, e_earth_e: 3, n_line: 2, n_end: 4, e_earth_l: 1 }),
+      cards: deck({ f_plain: 4, f_earth: 3, x_earthfist: 4, x_stonescale: 4, a_strike_t: 2, x_golem: 3, a_strike_l: 3, a_strike_c: 3, x_glacier: 2, x_spring: 2, e_earth_e: 2, n_line: 3, n_end: 3, a_strike_e: 2 }),
     },
     chrono: {
       name: 'Хрономант', archetype: 'Контроль', desc: 'отсрочка, откат, Веер и Звезда, добор и мана',
-      cards: deck({ f_plain: 4, f_seek: 3, f_fan: 2, x_delaystrike: 4, t_delay_l: 2, t_past_c: 2, a_strike_l: 4, a_strike_c: 3, e_storm_l: 3, e_water_l: 3, x_deepsight: 2, a_channel_c: 2, n_line: 1, n_end: 3, x_stormdart: 2 }),
+      cards: deck({ f_plain: 4, f_seek: 3, f_fan: 2, x_delaystrike: 4, t_delay_l: 2, t_past_c: 3, a_strike_l: 4, a_strike_c: 1, e_storm_l: 3, e_water_l: 2, x_deepsight: 1, a_insight_e: 4, a_channel_e: 2, n_end: 3, x_stormdart: 2 }),
     },
   };
 

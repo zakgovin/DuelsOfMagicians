@@ -27,7 +27,7 @@
 
   const STATUS_NAMES = {
     wet: 'Мокрый', burn: 'Горение', chill: 'Озноб', frozen: 'Заморожен', stun: 'Оглушён',
-    mire: 'Вязкость', blind: 'Ослеплён', statue: 'Ледяная статуя',
+    mire: 'Вязкость', blind: 'Ослеплён', statue: 'Ледяная статуя', armor: 'Броня',
   };
 
   // ---------- RNG ----------
@@ -57,7 +57,7 @@
       name, ai: !!ai,
       hp: RULES.maxHp, shield: 0, mana: RULES.startMana,
       statuses: {}, creature: null,
-      deck: deckIds.slice(), hand: [],
+      deck: deckIds.slice(), hand: [], ash: [], // ash — «пепел»: выгоревшие и разрушенные плетения владельца
       neutralized: false,
     };
   }
@@ -253,7 +253,14 @@
     const spaceIds = [...new Set(sources.map((b) => b.comp))];
     const r = { S, P, actions, essences, rawEssences, neutralized, times, actionIds, essIds, timeIds, spaceIds, cells: group.map((t) => [t.x, t.y]), closer };
 
-    if (actionIds.length > 1) {
+    // Конфликт действий: 'explode' — любой конфликт взрывается; 'majority' — побеждает действие,
+    // которого больше, взрыв только при равенстве (экспериментальная опция)
+    let mainAction = actionIds[0] || null;
+    if (actionIds.length > 1 && RULES.actionConflict === 'majority') {
+      const sorted = actionIds.slice().sort((x, y) => actions[y] - actions[x]);
+      if (actions[sorted[0]] > actions[sorted[1]]) mainAction = sorted[0];
+    }
+    if (actionIds.length > 1 && !(RULES.actionConflict === 'majority' && mainAction && actions[mainAction] > actions[actionIds.find((x) => x !== mainAction)])) {
       r.kind = 'unstable';
       r.reason = 'конфликт действий: ' + actionIds.map((a) => COMPONENTS[a].name).join(' и ');
     } else if (!actionIds.length && !essIds.length) {
@@ -263,7 +270,7 @@
     } else {
       r.kind = 'spell';
     }
-    r.action = actionIds[0] || null;
+    r.action = mainAction;
     r.element = essIds.length ? essIds.join('+') : 'pure';
     r.delay = !!times.delay;
     r.past = !!times.past;
@@ -313,6 +320,19 @@
     const m = state.players[mi];
     if (amount <= 0) return;
     let left = amount;
+    // Броня срезает каждый удар на фиксированную величину — сильна против частых мелких ударов
+    if (m.statuses.armor && !(opts && opts.pierce)) {
+      const cut = Math.min(left, RULES.armorPerHit);
+      left -= cut;
+      out.push(`броня −${cut}`);
+      // шипы: ударивший (не сам маг) получает урон за каждый удар
+      const atk = opts && opts.attacker;
+      if (atk != null && atk !== mi && RULES.armorThorns) {
+        state.players[atk].hp -= RULES.armorThorns;
+        out.push(`шипы ранят ${state.players[atk].name} на ${RULES.armorThorns}`);
+      }
+      if (left <= 0) return;
+    }
     if (m.creature) {
       const c = m.creature;
       const d = Math.min(c.hp, left);
@@ -350,8 +370,13 @@
     const b = bearerOf(m);
     const s = b.statuses;
     const riders = r.S >= RULES.minStatusSize;
-    let dmg = p, pierce = false, breakShield = false;
+    let dmg = Math.ceil(p * RULES.strikeMul), pierce = false, breakShield = false;
     const tag = (t) => out.push(b === m ? t : `${b.name}: ${t}`);
+    // Лёд и мощные удары раскалывают броню — ответ контроля на оборону баланса
+    if (m.statuses.armor && (r.essIds.includes('ice') || r.timeIds.length || p >= RULES.armorBreakPower)) {
+      delete m.statuses.armor;
+      out.push(r.essIds.includes('ice') ? 'лёд раскалывает броню' : r.timeIds.length ? 'время разъедает броню' : 'мощный удар раскалывает броню');
+    }
     switch (r.element) {
       case 'pure': break;
       case 'fire':
@@ -412,7 +437,7 @@
     }
     if (m.neutralized) return;
     if (breakShield && m.shield) { m.shield = 0; out.push('щит расколот'); }
-    if (dmgOn) dealDamage(state, mi, dmg, { pierce }, out);
+    if (dmgOn) dealDamage(state, mi, dmg, { pierce, attacker: r.closer }, out);
     if (pierce && dmgOn) out.push('сквозь щит');
   }
 
@@ -422,6 +447,9 @@
     if (r.essences.earth) amt *= 2;
     m.shield += amt;
     out.push(`щит +${amt}`);
+    if (r.essIds.length) { addStatus(m, 'armor', RULES.armorDuration); out.push(`броня ${RULES.armorPerHit} на ${RULES.armorDuration} хода`); }
+    // Водяной щит обволакивает мага: он мокрый — огонь по нему превращается в пар, но Лёд сразу замораживает
+    if (r.essences.water) { addStatus(m, 'wet', RULES.armorDuration); if (m.statuses.burn) delete m.statuses.burn; out.push('мокрый: огонь гаснет'); }
   }
 
   function applyHeal(state, r, mi, p, out) {
@@ -439,8 +467,11 @@
     const m = state.players[mi];
     const want = 1 + Math.floor(p / 3) + r.essIds.length;
     let n = 0;
-    while (n < want && m.deck.length && m.hand.length < RULES.maxHand) { m.hand.push(m.deck.pop()); n++; }
-    out.push(n ? `добирает плетений: ${n}` : 'добрать нечего');
+    // пепел замешивается обратно в колоду: контроль, который добирает, не истощается
+    const recycled = m.ash.length;
+    if (recycled) m.deck = shuffle(state, m.deck.concat(m.ash.splice(0)));
+    while (n < want && m.hand.length < RULES.maxHand && m.deck.length) { m.hand.push(m.deck.pop()); n++; }
+    out.push((n ? `добирает плетений: ${n}` : 'добрать нечего') + (recycled ? ` (пепел — ${recycled} плетений — замешан в колоду)` : ''));
   }
 
   // Подпитка: цель восстанавливает ману (не выше стартового запаса)
@@ -462,15 +493,22 @@
 
   // Погасить плетение: оно выгорает и становится неактивным (в режиме очистки — исчезает)
   function extinguish(state, t) {
+    toAsh(state, t);
     if (state.options.burnMode === 'clear') state.board[idx(state, t.x, t.y)] = null;
     else { t.burnt = true; t.charge = null; }
+  }
+  // Плетение уходит в «пепел» владельца (один раз)
+  function toAsh(state, t) {
+    if (t.ashed) return;
+    t.ashed = true;
+    state.players[t.owner].ash.push(t.cardId);
   }
 
   // Луч гасит чужие для узора плетения на своём пути. Возвращает { burnt, wrecked, touched: [[x,y]...] }
   function applyPathEffects(state, r, beam, own) {
     const res = { burnt: 0, wrecked: 0, touched: [] };
     // Луч гасит не больше плетений, чем его мощь, начиная с ближних к источнику
-    let budget = r.element === 'fire+storm+water' ? Infinity : r.beamPower; // Паровой взрыв гасит всё на пути
+    let budget = r.element === 'fire+storm+water' ? Infinity : Math.floor(r.beamPower * RULES.extinguishShare); // Паровой взрыв гасит всё на пути
     for (const [x, y] of beam.cells) {
       if (budget <= 0) break;
       const t = cell(state, x, y);
@@ -484,9 +522,9 @@
     let k = 0;
     for (const t of group) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const n = cell(state, t.x + dx, t.y + dy);
-      if (n && !ids.has(n.id)) { state.board[idx(state, n.x, n.y)] = null; k++; }
+      if (n && !ids.has(n.id)) { toAsh(state, n); state.board[idx(state, n.x, n.y)] = null; k++; }
     }
-    for (const t of group) state.board[idx(state, t.x, t.y)] = null;
+    for (const t of group) { toAsh(state, t); state.board[idx(state, t.x, t.y)] = null; }
     return k;
   }
 
@@ -772,10 +810,11 @@
     if (state.history.length > 16) state.history.shift();
     for (const b of [m, m.creature].filter(Boolean)) {
       if (b.statuses.burn) {
-        b.hp -= 1; out.push(`${who(m, b)} горит (−1)`);
+        if (b === m && m.statuses.armor) out.push(`${m.name}: броня гасит горение`);
+        else { b.hp -= 1; out.push(`${who(m, b)} горит (−1)`); }
         if (b !== m && b.hp <= 0) { out.push(`${b.name} сгорает`); m.creature = null; }
       }
-      for (const k of ['wet', 'burn', 'chill', 'mire', 'blind']) if (b.statuses[k]) { b.statuses[k]--; if (!b.statuses[k]) delete b.statuses[k]; }
+      for (const k of ['wet', 'burn', 'chill', 'mire', 'blind', 'armor']) if (b.statuses[k]) { b.statuses[k]--; if (!b.statuses[k]) delete b.statuses[k]; }
     }
     const c = m.creature;
     if (c) {

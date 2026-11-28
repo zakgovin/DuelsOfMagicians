@@ -152,7 +152,7 @@ button:active { transform: translateY(1px); }
 .barv.mana i { background: linear-gradient(90deg, #4a7bff, #8fb2ff); }
 .statuses { display: flex; flex-wrap: wrap; gap: 4px; }
 .status { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--panel2); }
-.status.wet { color: #7fc8ff; } .status.burn { color: #ff9a5a; } .status.chill, .status.frozen { color: #bfe8ff; } .status.stun { color: #ffe066; } .status.statue { color: #fff; background: #3a5a7a; } .status.mire { color: #c49a6c; } .status.blind { color: #d9d2e9; }
+.status.wet { color: #7fc8ff; } .status.burn { color: #ff9a5a; } .status.chill, .status.frozen { color: #bfe8ff; } .status.stun { color: #ffe066; } .status.statue { color: #fff; background: #3a5a7a; } .status.mire { color: #c49a6c; } .status.blind { color: #d9d2e9; } .status.armor { color: #e6c27a; }
 .creature { background: var(--bg2); border-radius: 8px; padding: 4px 8px; font-size: 13px; }
 .small-muted { font-size: 12px; color: var(--muted); }
 
