@@ -22,7 +22,7 @@
     water: { name: 'Ундина', glyph: '🧜', bonusHp: 0, ability: '+1 здоровья хозяину в начале хода' },
     ice:   { name: 'Ледяной страж', glyph: '🧊', bonusHp: 3, ability: '+3 здоровья; в начале хода хозяина накладывает Озноб на противника без холода' },
     storm: { name: 'Искровик', glyph: '✨', bonusHp: 0, ability: '1 урона противнику (2 — мокрому)' },
-    earth: { name: 'Голем', glyph: '🗿', bonusHp: 4, ability: '+4 здоровья; в начале хода хозяина +1 к щиту хозяина' },
+    earth: { name: 'Голем', glyph: '🗿', bonusHp: 4, ability: '+4 здоровья; в начале хода хозяина +1 к щиту хозяина и 1 урона противнику' },
   };
 
   const STATUS_NAMES = {
@@ -289,6 +289,8 @@
       case 'ward': return r.essences.earth ? 'Каменная кожа' : pure ? 'Щит' : `Щит: ${el}`;
       case 'heal': return pure ? 'Исцеление' : `Исцеление: ${el}`;
       case 'summon': return 'Призыв: ' + CREATURES[dominantEssence(r)].name;
+      case 'insight': return pure ? 'Прозрение' : `Прозрение: ${el}`;
+      case 'channel': return pure ? 'Подпитка' : `Подпитка: ${el}`;
       default: return `Чары: ${el}`;
     }
   }
@@ -382,7 +384,7 @@
         if (riders) applyCold(state, mi, b, true, out);
         break;
       case 'storm+water':
-        dmg += 1;
+        dmg += 2;
         if (riders) { addStatus(b, 'stun', 1); addStatus(b, 'wet', RULES.wetDuration); tag('оглушён и мокрый'); }
         break;
       case 'earth+water':
@@ -430,6 +432,23 @@
     let cleared = 0;
     for (const b of [m, m.creature].filter(Boolean)) for (const k of NEGATIVE) if (b.statuses[k]) { delete b.statuses[k]; cleared++; }
     out.push(`+${m.hp - before} здоровья` + (cleared ? ', статусы сняты' : ''));
+  }
+
+  // Прозрение: цель добирает плетения (рука — не больше maxHand)
+  function applyInsight(state, r, mi, p, out) {
+    const m = state.players[mi];
+    const want = 1 + Math.floor(p / 3) + r.essIds.length;
+    let n = 0;
+    while (n < want && m.deck.length && m.hand.length < RULES.maxHand) { m.hand.push(m.deck.pop()); n++; }
+    out.push(n ? `добирает плетений: ${n}` : 'добрать нечего');
+  }
+
+  // Подпитка: цель восстанавливает ману (не выше стартового запаса)
+  function applyChannel(state, r, mi, p, out) {
+    const m = state.players[mi];
+    const before = m.mana;
+    m.mana = Math.min(RULES.startMana, m.mana + p + 2 + 2 * r.essIds.length);
+    out.push(`+${m.mana - before} маны`);
   }
 
   function applySummon(state, r, mi, p, out) {
@@ -542,6 +561,8 @@
           else if (r.action === 'ward') applyWard(state, r, mi, p, out);
           else if (r.action === 'heal') applyHeal(state, r, mi, p, out);
           else if (r.action === 'summon') applySummon(state, r, mi, p, out);
+          else if (r.action === 'insight') applyInsight(state, r, mi, p, out);
+          else if (r.action === 'channel') applyChannel(state, r, mi, p, out);
           else applyHit(state, r, mi, p, false, out);
         }
         res.parts.push(`${hits.map((b) => b.dir.arrow).join('')} → ${state.players[mi].name}: ${out.join(', ') || 'без эффекта'}`);
@@ -613,7 +634,7 @@
       if (p.hand.indexOf(cid) !== hi) return; // дубликаты в руке дают те же ходы
       const rots = rotationsFor(card);
       for (let y = 0; y < state.h; y++) {
-        if (placeCost(state, pi, cid, y).total > p.mana) continue;
+        if (!canAfford(p, placeCost(state, pi, cid, y).total)) continue;
         for (let x = 0; x < state.w; x++) {
           if (state.board[idx(state, x, y)]) continue;
           for (const rot of rots) if (canPlace(state, x, y, rotateMask(card.conns, rot))) moves.push({ type: 'place', handIndex: hi, x, y, rot });
@@ -624,12 +645,21 @@
     return moves;
   }
 
-  // Сбросов нет: если ни одно плетение в руке не по карману даже в своей зоне, маг истощён
+  // Оплата: сначала мана, недостающее — здоровьем 1:1, но не ниже 1 здоровья
+  function canAfford(p, total) { return p.mana + Math.max(0, p.hp - 1) >= total; }
+  function pay(p, total) {
+    const fromMana = Math.min(p.mana, total);
+    const fromHp = total - fromMana;
+    p.mana -= fromMana; p.hp -= fromHp;
+    return { mana: fromMana, hp: fromHp };
+  }
+  function paySplit(p, total) { const m = Math.min(p.mana, total); return { mana: m, hp: total - m }; }
+
+  // Сбросов нет: маг истощён, если в руке пусто или ни одно плетение не по карману даже в своей зоне
   function isExhausted(p) {
-    if (p.mana <= 0) return true;
     if (p.hand.length === 0) return true;
     const cheapest = Math.min(...p.hand.map((id) => CARD_BY_ID[id].cost));
-    return cheapest > p.mana;
+    return !canAfford(p, cheapest);
   }
 
   function applyMove(state, move) {
@@ -643,14 +673,14 @@
       const card = CARD_BY_ID[cid];
       const conns = rotateMask(card.conns, move.rot || 0);
       const cost = placeCost(state, pi, cid, move.y);
-      if (cost.total > p.mana || !canPlace(state, move.x, move.y, conns)) return false;
+      if (!canAfford(p, cost.total) || !canPlace(state, move.x, move.y, conns)) return false;
       p.hand.splice(move.handIndex, 1);
-      p.mana -= cost.total;
+      const paid = pay(p, cost.total);
       if (p.statuses.blind) delete p.statuses.blind;
       const tile = { id: state.nextTileId++, cardId: cid, owner: pi, x: move.x, y: move.y, conns, rot: move.rot || 0, burnt: false };
       state.board[idx(state, move.x, move.y)] = tile;
       state.passes = 0;
-      log(state, `${p.name} сплетает «${card.name}», −${cost.total} маны.`, 'move');
+      log(state, `${p.name} сплетает «${card.name}», −${paid.mana} маны${paid.hp ? `, −${paid.hp} здоровья` : ''}.`, 'move');
       resolveAround(state, tile, pi);
     } else if (move.type === 'pass') {
       state.passes++;
@@ -699,7 +729,7 @@
     } else if (state.passes >= 2) {
       state.over = true; state.winner = 'draw'; state.endReason = 'Оба мага пасовали подряд.';
     } else if (state.players.every(isExhausted) && !state.pending.length) {
-      state.over = true; state.winner = 'draw'; state.endReason = 'Запас маны и плетений у обоих магов иссяк.';
+      state.over = true; state.winner = 'draw'; state.endReason = 'Обоим магам нечем плести: плетения кончились или нечем заплатить.';
     }
     if (state.over) log(state, 'Конец дуэли: ' + state.endReason + (state.winner === 'draw' ? ' Ничья.' : ` Победа: ${state.players[state.winner].name}.`), 'big');
     return state.over;
@@ -738,6 +768,7 @@
     const m = state.players[pi];
     const out = [];
     state.history.push({ turn: state.turn, mages: snapshotMages(state) });
+    m.mana = Math.min(RULES.startMana, m.mana + RULES.manaPerTurn);
     if (state.history.length > 16) state.history.shift();
     for (const b of [m, m.creature].filter(Boolean)) {
       if (b.statuses.burn) {
@@ -761,7 +792,12 @@
         dealDamage(state, opp(pi), dmg, null, o2);
         out.push(`${c.name} атакует ${o.name}: ${o2.join(', ')}`);
       } else if (c.kind === 'water' && m.hp < RULES.maxHp) { m.hp += 1; out.push(`${c.name} лечит +1`); }
-      else if (c.kind === 'earth') { m.shield += 1; out.push(`${c.name}: щит +1`); }
+      else if (c.kind === 'earth') {
+        m.shield += 1;
+        const o2 = [];
+        dealDamage(state, opp(pi), 1, null, o2);
+        out.push(`${c.name}: щит +1, бросает камень в ${state.players[opp(pi)].name}: ${o2.join(', ')}`);
+      }
       else if (c.kind === 'ice') {
         const o = state.players[opp(pi)];
         const ob = bearerOf(o);
@@ -807,7 +843,7 @@
     const tile = { id: s.nextTileId++, cardId: cid, owner: pi, x, y, conns, rot, burnt: false };
     s.board[idx(s, x, y)] = tile;
     const g = groupOf(s, tile);
-    const res = { legal: true, cost, affordable: cost.total <= state.players[pi].mana, group: g.map((t) => [t.x, t.y]), openEnds: openEnds(s, g).length, recipe: analyze(s, g), casts: [] };
+    const res = { legal: true, cost, affordable: canAfford(state.players[pi], cost.total), split: paySplit(state.players[pi], cost.total), group: g.map((t) => [t.x, t.y]), openEnds: openEnds(s, g).length, recipe: analyze(s, g), casts: [] };
     for (const cg of completedGroupsAround(s, tile)) res.casts.push(forecast(s, cg));
     if (!res.casts.length) res.ifClosed = forecast(s, g);
     return res;
@@ -816,7 +852,7 @@
   const api = {
     DIRS, CREATURES, STATUS_NAMES, NEGATIVE,
     createGame, applyMove, legalMoves, canPlace, rotateMask, uniqueRotations, placeCost, zoneSurcharge, rowDistance,
-    groupOf, openEnds, activeGroups, analyze, forecast, rewindSnapshot, clone, previewPlacement, isExhausted, focusDir,
+    groupOf, openEnds, activeGroups, analyze, forecast, rewindSnapshot, canAfford, paySplit, clone, previewPlacement, isExhausted, focusDir,
     cell, idx,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

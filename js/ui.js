@@ -18,6 +18,8 @@
     ward: 'щит = мощь, +2 за стихию, Земля ×2',
     heal: 'лечит на мощь, +2 за стихию, снимает статусы',
     summon: 'существо со здоровьем мощь + 2, принимает удары на себя',
+    insight: 'цель добирает 1 + мощь/3 плетений (+1 за стихию), рука до 8',
+    channel: 'цель восстанавливает мощь + 2 маны (+2 за стихию), не выше стартового запаса',
     none: 'чары: эффекты стихии без урона',
   };
   const ROT_DEG = { 1: 0, 2: 90, 4: 180, 8: 270 };
@@ -84,7 +86,7 @@
 
   // ---------- Колоды ----------
   function allDecks() {
-    const out = Object.entries(PRESET_DECKS).map(([k, v]) => ({ key: 'preset:' + k, name: v.name + ' — ' + v.desc, cards: v.cards }));
+    const out = Object.entries(PRESET_DECKS).map(([k, v]) => ({ key: 'preset:' + k, name: `${v.name} · ${v.archetype} — ${v.desc}`, cards: v.cards }));
     const custom = store.get('dom2_custom_decks', {});
     for (const [k, v] of Object.entries(custom)) {
       if (v.cards.length === RULES.deckSize && v.cards.every((id) => CARD_BY_ID[id])) out.push({ key: 'custom:' + k, name: '★ ' + v.name, cards: v.cards });
@@ -264,7 +266,7 @@
     const card = selectedCard();
     if (!card) return;
     const cost = E.placeCost(s, s.current, card.id, y);
-    if (cost.total > s.players[s.current].mana) { flashInfo(`<span class="bad">Не хватает маны: нужно ${cost.total}.</span>`); return; }
+    if (!E.canAfford(s.players[s.current], cost.total)) { flashInfo(`<span class="bad">Не хватает ни маны, ни здоровья: нужно ${cost.total}.</span>`); return; }
     if (!E.applyMove(s, { type: 'place', handIndex: ui.sel, x, y, rot: ui.rot })) {
       flashInfo('<span class="bad">Сюда это плетение не встаёт: стороны не совпадают с соседями. Поверните его (R).</span>');
       return;
@@ -365,6 +367,7 @@
       <div class="mstat">♥ <div class="barv hp"><i style="width:${Math.max(0, m.hp) / RULES.maxHp * 100}%"></i></div><b>${m.hp}</b></div>
       <div class="mstat">✦ <div class="barv mana"><i style="width:${Math.min(100, m.mana / RULES.startMana * 100)}%"></i></div><b>${m.mana}</b></div>
       <div class="mstat">⛨ <b>${m.shield}</b></div>
+      <div class="mstat">рука <b>${m.hand.length}</b></div>
       <div class="mstat">колода <b>${m.deck.length}</b></div>
       ${cr}
       <div class="statuses">${st}</div>`;
@@ -403,9 +406,8 @@
     const set = new Set();
     if (!card || !humanCanAct()) return set;
     const conns = E.rotateMask(card.conns, ui.rot);
-    const mana = s.players[s.current].mana;
     for (let y = 0; y < s.h; y++) {
-      if (E.placeCost(s, s.current, card.id, y).total > mana) continue;
+      if (!E.canAfford(s.players[s.current], E.placeCost(s, s.current, card.id, y).total)) continue;
       for (let x = 0; x < s.w; x++) if (E.canPlace(s, x, y, conns)) set.add(y * s.w + x);
     }
     return set;
@@ -482,7 +484,7 @@
       if (hidden) { box.classList.add('hidden-card'); box.innerHTML = '<div style="height:58px"></div><div class="cname">?</div>'; h.appendChild(box); return; }
       const mine = vi === s.current && humanCanAct();
       if (ui.sel === i && mine) box.classList.add('sel');
-      if (card.cost > p.mana || !mine) box.classList.add('dim');
+      if (!E.canAfford(p, card.cost) || !mine) box.classList.add('dim');
       const rot = ui.sel === i ? ui.rot : defaultRotation(card, vi);
       box.innerHTML = `<span class="cost">${card.cost}✦</span>${tileSVG(E.rotateMask(card.conns, rot), card.comps, vi, false)}<div class="cname">${card.name}</div><div class="small-muted">${cardDesc(card)}</div>`;
       box.title = `${card.name}. ${cardRules(card)} Базовая стоимость ${card.cost} (+ доплата за дальность).`;
@@ -567,7 +569,8 @@
       const c = pv.cost;
       const costTxt = `Стоимость: ${c.base}` + (c.zone ? ` + ${c.zone} за дальность` : '') + (c.mire ? ' + 1 вязкость' : '') + (c.blind ? ' + 2 ослепление' : '') + ` = <b>${c.total}</b> маны`;
       if (!pv.legal) { box.innerHTML = `<span class="bad">Нельзя: стороны не совпадают с соседними плетениями.</span> Поверните плетение (R). ${costTxt}.`; return; }
-      let txt = `«${hm.card.name}» — ${costTxt}${pv.affordable ? '' : ' <span class="bad">(не хватает)</span>'}.<br>${recipeHTML(hm.recipe)}<br>`;
+      const payTxt = !pv.affordable ? ' <span class="bad">(не хватает ни маны, ни здоровья)</span>' : pv.split.hp ? ` <span class="bad">— маны мало: ${pv.split.mana} маной и ${pv.split.hp} здоровьем</span>` : '';
+      let txt = `«${hm.card.name}» — ${costTxt}${payTxt}.<br>${recipeHTML(hm.recipe)}<br>`;
       txt += hm.closes ? `<span class="ok">✦ Замкнёт узор:</span> <b>${esc(hm.forecast.parts.join('; '))}</b>` :
         `Открытых связей останется: <b>${hm.open}</b>. Если замкнуть сейчас: ${esc(hm.forecast.parts.join('; '))}`;
       if (ui.lastPointer !== 'mouse') txt += '<br><i>Коснитесь ещё раз, чтобы сплести.</i>';
@@ -620,7 +623,7 @@
       <h3>Время — когда сработает</h3>
       <p>Без Времени — сразу. <b>⏳ Отсрочка</b>: узор заряжается и срабатывает в начале хода замкнувшего через ${RULES.delayRounds} раунда, с мощью ×${RULES.delayPowerMul}; если за это время луч погасит любое его плетение — заклинание развеется. <b>⟲ Откат</b> (экспериментально): цель сначала возвращается в состояние ${RULES.pastRounds} раунда назад — здоровье, щит, статусы, — а потом получает эффект. Отсрочка и Откат сочетаются: отсроченный откат вернёт цель в момент, когда узор был замкнут.</p>
       <h3>Что делает заклинание</h3>
-      <p>Одно действие задаёт форму: ⚔ Удар, ⛨ Щит, ✚ Исцеление, ♞ Призыв. Без действия — чары (только эффект стихии). Сущности сплавляются в одну стихию. <b>Два разных действия</b> в узоре — он нестабилен и взорвётся при замыкании, снеся плетения вокруг. Так ломают чужие узоры.</p>
+      <p>Одно действие задаёт форму: ⚔ Удар, ⛨ Щит, ✚ Исцеление, ♞ Призыв, ◈ Прозрение (добор плетений), ✺ Подпитка (восстановление маны). Как и всё остальное, они действуют на того, в кого попал луч — направляйте их в себя. Без действия — чары (только эффект стихии). Сущности сплавляются в одну стихию. <b>Два разных действия</b> в узоре — он нестабилен и взорвётся при замыкании, снеся плетения вокруг. Так ломают чужие узоры.</p>
       <p>Мощь зависит от размера узора: 1→1, 2→2, 3→4, 4→6, 5→8, дальше +1. Узор из одного плетения не накладывает статусов.</p>
       <h3>Стихии</h3>
       <table>${singles}</table>
@@ -631,7 +634,9 @@
       <h3>Противоположности</h3>
       <p><b>🔥 Огонь ↔ ❄ Лёд</b> и <b>⚡ Молния ↔ ⛰ Земля</b> гасят друг друга попарно: два Огня и один Лёд дают один Огонь. Вода нейтральна и сочетается со всеми. Встроить противоположную стихию в чужой узор — способ его ослабить.</p>
       <h3>Мана и дальность</h3>
-      <p>Ближние 3 ряда — без доплаты, каждый следующий ряд дороже на 1 маны: +1, +2 … до +6 у края противника. Строить у себя дёшево, ломать чужое дорого. Мана не восстанавливается. Сбрасывать плетения нельзя: если ходить нечем — пас.</p>
+      <p>Ближние 3 ряда — без доплаты, каждый следующий ряд дороже на 1 маны: +1, +2 … до +6 у края противника. Строить у себя дёшево, ломать чужое дорого. В начале каждого своего хода маг восстанавливает ${RULES.manaPerTurn} маны (не выше ${RULES.startMana}). Если маны не хватает, недостающее платится здоровьем 1:1 — но не ниже 1 здоровья. Сбрасывать плетения нельзя: если ходить нечем — пас.</p>
+      <h3>Стратегии</h3>
+      <p><b>Агро</b> — дешёвые узоры из 2–3 плетений (Огненный дротик, Искра), жалящие существа и Гончая: успеть раньше, чем противник соберёт большое. <b>Контроль</b> — гасить чужие узоры лучами, гасить стихии противоположными, замораживать, добирать плетения и восполнять ману, а побеждать поздно и крупно. <b>Баланс</b> — существа, щиты, лечение и крепкие удары средней дальности. Готовые колоды в меню подписаны стратегией.</p>
       <h3>Конец</h3>
       <p>Победа — здоровье противника 0 или ледяная статуя. Ничья — поле заполнено, мана и плетения иссякли у обоих, два паса подряд.</p>
       <h3>Управление</h3>

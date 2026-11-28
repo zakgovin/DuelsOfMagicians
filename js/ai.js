@@ -11,8 +11,9 @@
 
   function mageValue(m) {
     if (m.neutralized || m.hp <= 0) return -1000;
-    let v = m.hp * 1.0 + m.shield * 0.6 + m.mana * 0.6;
-    if (m.creature) v += m.creature.hp * 0.6 + (m.creature.kind === 'fire' || m.creature.kind === 'storm' ? 3 : 1);
+    // плетения — ресурс: выбросить плетение в пустой узор — потеря
+    let v = m.hp * 1.0 + m.shield * 0.6 + m.mana * 0.35 + Math.min(m.hand.length, 6) * 0.5 + (m.hand.length + m.deck.length) * 0.45;
+    if (m.creature) v += m.creature.hp * 0.6 + (m.creature.kind === 'fire' || m.creature.kind === 'storm' || m.creature.kind === 'earth' ? 3 : 1);
     const s = (m.creature || m).statuses;
     if (m.statuses.frozen) v -= 7;
     if (m.statuses.stun) v -= 5;
@@ -46,7 +47,7 @@
       case 'earth+fire': if (withDamage) dmg += 2; if (riders) extra += 2.5; break;
       case 'fire+storm': if (withDamage) dmg += 3; pierce = true; break;
       case 'ice+water': dmg = Math.max(0, dmg - 1); extra += cold(true); break;
-      case 'storm+water': if (withDamage) dmg += 1; if (riders) extra += 6; break;
+      case 'storm+water': if (withDamage) dmg += 2; if (riders) extra += 6; break;
       case 'earth+water': dmg = Math.floor(dmg / 2); if (riders) extra += 4; break;
       case 'ice+storm': if (withDamage) dmg += 1; extra += m.shield * 0.6 + cold(false); break;
       case 'earth+ice': if (withDamage) dmg += 2; extra += cold(false); break;
@@ -81,6 +82,8 @@
       else if (r.action === 'ward') v -= sign * 0.6 * (p + 2 * r.essIds.length) * (r.essences.earth ? 2 : 1);
       else if (r.action === 'heal') v -= sign * Math.min(p + 2 * r.essIds.length, RULES.maxHp - m.hp + 1);
       else if (r.action === 'summon') v -= sign * (0.6 * (p + 2) + 2);
+      else if (r.action === 'insight') v -= sign * 1.2 * Math.min(1 + Math.floor(p / 3) + r.essIds.length, m.deck.length, RULES.maxHand - m.hand.length);
+      else if (r.action === 'channel') v -= sign * 0.5 * Math.min(p + 2 + 2 * r.essIds.length, RULES.startMana - m.mana);
     }
     return v;
   }
@@ -140,7 +143,12 @@
       s.quiet = true;
       ENG.applyMove(s, mv);
       let score = evaluate(s, me);
-      if (mv.type === 'pass') score -= 3;
+      if (mv.type === 'pass') score -= 1.0;
+      // выложить плетение, которое тут же рассеется без эффекта, — выбросить ресурс
+      else if (mv.type === 'place' && s.lastCast && s.lastCast.length) {
+        const fizz = s.lastCast.every((c) => c.name === 'Рассеивание');
+        if (fizz) score -= 1.5;
+      }
       // доплата за дальность — отдельный штраф: лезть к противнику оправдано только ощутимой выгодой
       else if (mv.type === 'place') score -= 0.5 * ENG.zoneSurcharge(state, me, mv.y);
       score += (Math.random() - 0.5) * noise;

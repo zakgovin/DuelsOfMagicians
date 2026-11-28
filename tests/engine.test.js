@@ -105,6 +105,45 @@ test('Магма вверх гасит плетения на своём пути
   assert(s.players[1].statuses.burn, 'горение');
 });
 
+test('Прозрение добирает плетения, Подпитка восполняет ману — тому, в кого попал луч', () => {
+  const s = game();
+  const me = s.players[0];
+  place(s, 'a_insight_l', 2, 7, 0);    // N+S
+  pass(s);
+  place(s, 'n_end', 2, 6, 2);          // закрывает верх
+  pass(s);
+  place(s, 'f_plain', 2, 8, DOWN);     // фокус снизу, стреляет вниз — в себя
+  // узор 3 → мощь 4 → 1 + 1 = 2 плетения
+  assert(/добирает плетений: 2/.test(s.log.filter((l) => l.kind === 'spell').pop().text));
+  pass(s);
+  place(s, 'a_channel_c', 0, 7, 2);    // угол S|W, запад в край
+  assert.strictEqual(E.cell(s, 0, 7).conns, 12);
+  pass(s);
+  give(s, ['f_plain']); me.mana = 10;
+  E.applyMove(s, { type: 'place', handIndex: 0, x: 0, y: 8, rot: DOWN });
+  // мощь 2 + 2 = +4 маны, за фокус −1
+  assert.strictEqual(me.mana, 10 - 1 + 4);
+});
+
+test('не хватает маны — недостающее платится здоровьем, но не ниже 1', () => {
+  const s = game();
+  const me = s.players[0];
+  me.hand = ['a_strike_l']; me.mana = 1;
+  assert(E.applyMove(s, { type: 'place', handIndex: 0, x: 4, y: 0, rot: 0 })); // 1 + 6 за дальность = 7
+  assert.strictEqual(me.mana, 0);
+  assert.strictEqual(me.hp, MAX - 6);
+  const t = game();
+  t.players[0].hand = ['a_strike_l']; t.players[0].mana = 0; t.players[0].hp = 3;
+  assert.strictEqual(E.applyMove(t, { type: 'place', handIndex: 0, x: 4, y: 0, rot: 0 }), false, 'нельзя заплатить до смерти');
+});
+
+test('в начале своего хода маг восстанавливает ману', () => {
+  const s = game();
+  s.players[0].mana = 5;
+  pass(s); s.passes = 0; pass(s);
+  assert.strictEqual(s.players[0].mana, 5 + D.RULES.manaPerTurn);
+});
+
 test('два разных действия — нестабильный узор взрывается без урона', () => {
   const s = game();
   place(s, 'e_fire_l', 9, 5, 1);        // посторонний сосед (E+W)
@@ -299,10 +338,10 @@ test('Откат возвращает цель в состояние двух р
   pass(s);
   place(s, 'x_spring', 0, 7, 0);                // исцеление + вода
   pass(s);
-  s.players[0].hp = 5;                          // только что получил урон; 2 раунда назад было 15
+  s.players[0].hp = 5;                          // только что получил урон; 2 раунда назад было MAX
   place(s, 'f_plain', 0, 8, DOWN);              // фокус вниз — сразу за нижний край, в нижнего мага
-  // без отката было бы 5 + 8 = 13; с откатом: 15, лечение упирается в максимум
-  assert.strictEqual(hp(s, 0), 15);
+  // без отката было бы 5 + 8 = 13; с откатом: максимум, лечение в него упирается
+  assert.strictEqual(hp(s, 0), MAX);
 });
 
 test('Лёд по скованному сразу после пропуска хода — статуя', () => {
