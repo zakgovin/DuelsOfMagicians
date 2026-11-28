@@ -11,152 +11,222 @@ function test(name, fn) {
   catch (e) { console.log('  ✗ ' + name); console.log(e); process.exitCode = 1; }
 }
 
-function game(options, decks) {
-  const d = decks || [D.PRESET_DECKS.pyro.cards, D.PRESET_DECKS.cryo.cards];
-  return E.createGame({ decks: d, players: [{ name: 'A' }, { name: 'B' }], options, seed: 42, first: 0 });
+// Поле 14×8: игрок 0 снизу (ряд 7 — его ближний), игрок 1 сверху (ряд 0).
+function game(options) {
+  return E.createGame({
+    decks: [D.PRESET_DECKS.pyro.cards, D.PRESET_DECKS.cryo.cards],
+    players: [{ name: 'Низ' }, { name: 'Верх' }], options, seed: 42, first: 0,
+  });
 }
-// Подложить карты в руку текущего игрока
-function give(s, ids) { s.players[s.current].hand = ids.slice(); }
+function give(s, ids) { s.players[s.current].hand = ids.slice(); s.players[s.current].mana = 99; }
 function place(s, cardId, x, y, rot) {
-  const hi = s.players[s.current].hand.indexOf(cardId);
-  assert(hi >= 0, 'card in hand ' + cardId);
-  const ok = E.applyMove(s, { type: 'place', handIndex: hi, x, y, rot: rot || 0 });
-  assert(ok, `move legal: ${cardId} @${x},${y} r${rot}`);
+  give(s, [cardId]);
+  const ok = E.applyMove(s, { type: 'place', handIndex: 0, x, y, rot: rot || 0 });
+  assert(ok, `ход допустим: ${cardId} @${x},${y} r${rot}`);
 }
+function pass(s) { E.applyMove(s, { type: 'pass' }); }
+const hp = (s, i) => s.players[i].hp;
+const MAX = D.RULES.maxHp;
+// Повороты фокуса (END, связь N): rot 0 → стреляет вниз, rot 2 → вверх, rot 1 → влево, rot 3 → вправо
+const UP = 2, DOWN = 0;
 
-console.log('Engine');
+console.log('Engine v0.2');
 
-test('колоды пресетов по 20 карт и все карты существуют', () => {
+test('готовые колоды полные, лимит копий соблюдён, карты существуют', () => {
   for (const [k, p] of Object.entries(D.PRESET_DECKS)) {
     assert.strictEqual(p.cards.length, D.RULES.deckSize, k);
-    p.cards.forEach((id) => assert(D.CARD_BY_ID[id], id));
+    const n = {};
+    p.cards.forEach((id) => { assert(D.CARD_BY_ID[id], id); n[id] = (n[id] || 0) + 1; });
+    assert(Math.max(...Object.values(n)) <= D.RULES.maxCopies, k);
   }
 });
 
-test('поворот маски', () => {
-  assert.strictEqual(E.rotateMask(1, 1), 2);
-  assert.strictEqual(E.rotateMask(8, 1), 1);
-  assert.strictEqual(E.rotateMask(3, 2), 12);
-});
-
-test('мгновенное плетение без связей срабатывает сразу', () => {
+test('доплата за дальность считается от своего края', () => {
   const s = game();
-  give(s, ['i_spark']);
-  place(s, 'i_spark', 5, 5, 0);
-  // Искра: удар+огонь, узор 1 → мощь 1 + 2 = 3 урона; узор из 1 плетения не накладывает горение
-  assert.strictEqual(s.players[1].hp, 20 - 3);
-  assert.ok(!s.players[1].statuses.burn);
-  assert.ok(s.board[E.idx(s, 5, 5)].burnt);
+  assert.deepStrictEqual([7, 5, 4, 3, 2, 0].map((y) => E.zoneSurcharge(s, 0, y)), [0, 0, 1, 1, 2, 2]);
+  assert.deepStrictEqual([0, 2, 3, 4, 5, 7].map((y) => E.zoneSurcharge(s, 1, y)), [0, 0, 1, 1, 2, 2]);
+  assert.strictEqual(E.placeCost(s, 0, 'a_strike_l', 0).total, 3);
 });
 
-test('узор из двух концевых плетений: Удар + Цель', () => {
+test('фокус стреляет в сторону, противоположную связи', () => {
+  assert.strictEqual(E.focusDir(E.rotateMask(1, DOWN)).arrow, '↓');
+  assert.strictEqual(E.focusDir(E.rotateMask(1, UP)).arrow, '↑');
+});
+
+test('удар с фокусом вверх попадает в верхнего мага', () => {
   const s = game();
-  give(s, ['x_firebolt']);
-  place(s, 'x_firebolt', 3, 3, 2); // связь вниз (S)
-  assert.strictEqual(s.current, 1);
-  give(s, ['t_enemy']);
-  place(s, 't_enemy', 3, 4, 0); // связь вверх (N) — замыкает. Ставит B, но большинства нет → замкнувший B — заклинатель
-  // равенство 1:1 → заклинатель B, цель «на противника» = A. Мощь 2 + огонь 2 = 4, горение тикает в начале хода A
-  assert.strictEqual(s.players[0].hp, 20 - 4 - 1);
+  place(s, 'a_strike_l', 5, 7, 0); // связь вниз упирается в край, вверх открыта
+  pass(s);
+  place(s, 'f_plain', 5, 6, UP);   // замыкает узор из 2 плетений, мощь 2
+  assert.strictEqual(hp(s, 1), MAX - 2);
+  assert.strictEqual(hp(s, 0), MAX);
 });
 
-test('строгий режим запрещает несовпадающие стороны', () => {
-  const s = game({ matchMode: 'strict' });
-  give(s, ['a_strike_l', 't_enemy']);
-  place(s, 'a_strike_l', 4, 4, 0); // N+S
-  // B ставит справа плетение со связью на запад — должно быть нельзя
-  assert.strictEqual(E.canPlace(s, 5, 4, 8), false);
-  assert.strictEqual(E.canPlace(s, 5, 4, 2), true);
+test('важно направление, а не кто сплёл: верхний маг бьёт сам себя', () => {
+  const s = game();
+  pass(s); // ходит верхний
+  place(s, 'a_strike_c', 0, 1, 3); // угол N|W: запад упирается в край
+  assert.strictEqual(E.cell(s, 0, 1).conns, 9);
+  pass(s);
+  place(s, 'f_plain', 0, 0, UP); // стрелка вверх — в верхнего, хотя сплёл он сам
+  assert.strictEqual(hp(s, 1), MAX - 2);
 });
 
-test('свободный режим: соседство глушит связь и замыкает узор', () => {
-  const s = game({ matchMode: 'loose' });
-  give(s, ['a_strike_l']);
-  place(s, 'a_strike_l', 0, 0, 0); // N в край, S открыта в (0,1)
-  give(s, ['t_self']);
-  place(s, 't_self', 0, 1, 1); // связь на восток → (1,1) пустая, своя группа открыта; но глушит связь удара
-  // Удар S=1 без цели → противник B? заклинатель — A (единственный владелец), цель по умолчанию — противник (B)
-  assert.strictEqual(s.players[1].hp, 19);
+test('сплав Огонь + Земля = Магма: урон и сожжённые плетения на траектории', () => {
+  const s = game();
+  place(s, 'e_earth_l', 8, 0, 0);     // чужое плетение на траектории (связь вверх в край, вниз открыта)
+  pass(s);
+  place(s, 'x_firestrike', 6, 7, 0);  // удар+огонь, вниз в край
+  pass(s);
+  place(s, 'e_earth_c', 6, 6, 2);     // угол S+W → связь вниз к удару и влево
+  pass(s);
+  // угол: rot2 даёт S|W. Замыкаем влево фокусом, смотрящим вверх? Фокус должен быть концом: ставим на (5,6) со связью E (rot 1 → W? проверяем ниже)
+  const rotE = [0, 1, 2, 3].find((r) => E.rotateMask(1, r) === 2);
+  const s2 = E.clone(s);
+  place(s2, 'f_plain', 5, 6, rotE); // связь вправо → стреляет влево, мимо
+  const last = s2.log.filter((l) => l.kind === 'spell').pop().text;
+  assert(/Магма/.test(last), last);
+  assert(/улетает за край/.test(last), last);
+  assert.strictEqual(hp(s2, 1), MAX);
 });
 
-test('мокрый + молния = двойной урон и оглушение', () => {
+test('Магма вверх сжигает плетения на своём пути и бьёт мага', () => {
+  const s = game();
+  place(s, 'e_earth_l', 4, 1, 0);       // посторонний узор на пути (N+S)
+  pass(s);
+  place(s, 'x_firestrike', 4, 7, 0);    // N+S, низ в край
+  pass(s);
+  place(s, 'e_earth_l', 4, 6, 0);       // N+S
+  pass(s);
+  place(s, 'f_plain', 4, 5, UP);        // узор 3: удар, огонь, земля, фокус вверх
+  // мощь 4 + 2 = 6 урона, и горение тикает в начале хода верхнего
+  assert.strictEqual(hp(s, 1), MAX - 7);
+  assert.strictEqual(E.cell(s, 4, 1), null, 'плетение на пути сожжено');
+  assert(s.players[1].statuses.burn, 'горение');
+});
+
+test('два разных действия — нестабильный узор взрывается без урона', () => {
+  const s = game();
+  place(s, 'e_fire_l', 9, 4, 1);        // посторонний сосед (E+W)
+  pass(s);
+  place(s, 'a_strike_l', 9, 7, 0);
+  pass(s);
+  place(s, 'a_ward_l', 9, 6, 0);
+  pass(s);
+  place(s, 'f_plain', 9, 5, UP);
+  assert.strictEqual(hp(s, 1), MAX);
+  assert.strictEqual(E.cell(s, 9, 7), null);
+  assert.strictEqual(E.cell(s, 9, 4), null, 'сосед снесён взрывом');
+  assert(/взрывается/.test(s.log.filter((l) => l.kind === 'spell').pop().text));
+});
+
+test('молния по мокрому — удвоение и оглушение', () => {
   const s = game();
   s.players[1].statuses.wet = 3;
-  give(s, ['x_shock']);
-  place(s, 'x_shock', 0, 0, 1); // угол N+E → повернуть: E+S
-  give(s, ['a_strike_l']);
-  E.applyMove(s, { type: 'discard', handIndex: 0 });
-  // A замыкает: (1,0) нужен W, (0,1) нужен N
-  give(s, ['t_enemy', 't_enemy']);
-  place(s, 't_enemy', 1, 0, 3); // END N → rot3 = W
-  give(s, ['t_enemy']);
-  E.applyMove(s, { type: 'discard', handIndex: 0 });
-  give(s, ['t_enemy']);
-  place(s, 't_enemy', 0, 1, 0); // N
-  // узор 3 → мощь 4, +1 молния = 5, мокрый ×2 = 10
-  assert.strictEqual(s.players[1].hp, 10);
-  assert.ok(s.players[1].statuses.stun || s.current === 0, 'оглушение пропускает ход B');
+  place(s, 'x_shock', 2, 7, 0);   // угол N+E: вниз — глухо (край), вправо открыто
+  pass(s);
+  const rotW = [0, 1, 2, 3].find((r) => E.rotateMask(1, r) === 8);
+  place(s, 'f_plain', 3, 7, rotW); // фокус со связью влево — стреляет вправо: мимо
+  // поэтому проверим отдельный узор вверх
+  const t = game();
+  t.players[1].statuses.wet = 3;
+  place(t, 'x_shock', 2, 7, 3);   // угол, повернутый так, чтобы связи были N и W? проверяем через маску
+  assert.strictEqual(E.rotateMask(3, 3), 9); // N|W
+  pass(t);
+  const rotE = [0, 1, 2, 3].find((r) => E.rotateMask(1, r) === 2);
+  place(t, 'n_line', 1, 7, 1);    // E+W: связь влево — в «Нить» слева? ставим конец
+  pass(t);
+  place(t, 'f_plain', 0, 7, rotE); // связь вправо: стреляет влево — мимо; нужен фокус вверх
+  // Узор уже замкнут, но фокус смотрел влево — молния не попала
+  assert.strictEqual(hp(t, 1), MAX);
+  // Правильный вариант: фокус над шоковым узлом
+  const u = game();
+  u.players[1].statuses.wet = 3;
+  place(u, 'x_shock', 2, 7, 3);    // N|W
+  pass(u);
+  place(u, 'f_plain', 2, 6, UP);   // сверху, стреляет вверх
+  pass(u);
+  place(u, 'f_plain', 1, 7, rotE); // слева замыкает связь W, стреляет влево (второй луч мимо)
+  // узор 3 → мощь 4, два фокуса → по 2; молния +1 = 3, по мокрому ×2 = 6
+  assert.strictEqual(hp(u, 1), MAX - 6);
+  assert(u.players[1].statuses.stun || u.current === 0);
 });
 
-test('лестница холода приводит к статуе и победе', () => {
+test('Оковы замораживают, повторные Оковы превращают в статую', () => {
   const s = game();
-  const b = s.players[1];
-  b.statuses.frozen = 1;
-  give(s, ['e_ice_l']);
-  place(s, 'e_ice_l', 0, 0, 0); // N в край, S открыта
-  // B заморожен → его ход пропущен, снова ходит A
+  const okovy = () => {
+    place(s, 'e_ice_l', 11, 7, 0);
+    pass(s);
+    place(s, 'e_water_l', 11, 6, 0);
+    pass(s);
+    place(s, 'f_plain', 11, 5, UP);
+  };
+  okovy();
+  // верхний заморожен — его ход пропущен, снова ходит нижний
   assert.strictEqual(s.current, 0);
-  b.statuses.frozen = 1;
-  give(s, ['t_enemy']);
-  place(s, 't_enemy', 0, 1, 0); // замыкает: Лёд + на противника, узор 2
-  assert.ok(b.neutralized);
-  assert.strictEqual(s.over, true);
+  assert(!s.players[1].neutralized);
+  // переносим заморозку вручную (она снята пропуском хода) и бьём снова в другом столбце
+  s.players[1].statuses.frozen = 1;
+  place(s, 'e_ice_l', 12, 7, 0);
+  pass(s);
+  s.players[1].statuses.frozen = 1;
+  place(s, 'e_water_l', 12, 6, 0);
+  s.players[1].statuses.frozen = 1;
+  pass(s);
+  s.players[1].statuses.frozen = 1;
+  place(s, 'f_plain', 12, 5, UP);
+  assert(s.players[1].neutralized);
   assert.strictEqual(s.winner, 0);
+});
+
+test('прогноз не меняет состояние', () => {
+  const s = game();
+  place(s, 'a_strike_l', 5, 7, 0);
+  const before = JSON.stringify(s);
+  const g = E.groupOf(s, E.cell(s, 5, 7));
+  const fc = E.forecast(s, g);
+  assert.strictEqual(fc.r.kind, 'fizzle');
+  assert.strictEqual(JSON.stringify(s), before);
 });
 
 test('режим очистки освобождает ячейки', () => {
   const s = game({ burnMode: 'clear' });
-  give(s, ['i_spark']);
-  place(s, 'i_spark', 2, 2, 0);
-  assert.strictEqual(s.board[E.idx(s, 2, 2)], null);
+  place(s, 'a_strike_l', 5, 7, 0);
+  pass(s);
+  place(s, 'f_plain', 5, 6, UP);
+  assert.strictEqual(E.cell(s, 5, 7), null);
 });
 
-test('существо перехватывает урон', () => {
-  const s = game();
-  s.players[1].creature = { kind: 'none', name: 'Фамильяр', glyph: '', hp: 2, maxHp: 2, statuses: {} };
-  give(s, ['i_spark']);
-  place(s, 'i_spark', 2, 2, 0);
-  // 3 урона: 2 по существу, 1 по магу
-  assert.strictEqual(s.players[1].creature, null);
-  assert.strictEqual(s.players[1].hp, 19);
-});
+// Детерминированный «случайный» игрок
+function randomBot(seed) {
+  let x = seed;
+  const r = () => { x = (x * 1103515245 + 12345) & 0x7fffffff; return x / 0x7fffffff; };
+  return (s) => { const ms = E.legalMoves(s).filter((m) => m.type === 'place'); return ms.length ? ms[Math.floor(r() * ms.length)] : { type: 'pass' }; };
+}
 
 test('ИИ против ИИ: партии завершаются', () => {
   const keys = Object.keys(D.PRESET_DECKS);
-  const stats = {};
-  let games = 0;
-  for (const matchMode of ['strict', 'loose']) for (const burnMode of ['inactive', 'clear']) {
-    for (let i = 0; i < 3; i++) {
-      const a = keys[i % keys.length], b = keys[(i + 1 + Math.floor(i / 4)) % keys.length];
-      const s = E.createGame({
-        decks: [D.PRESET_DECKS[a].cards, D.PRESET_DECKS[b].cards],
-        players: [{ name: a, ai: true }, { name: b, ai: true }],
-        options: { matchMode, burnMode }, seed: 1000 + i,
-      });
-      let n = 0;
-      while (!s.over && n++ < 500) E.applyMove(s, AI.chooseMove(s, { noise: 0.3 }));
-      assert(s.over, 'game ended');
-      const key = `${matchMode}/${burnMode}`;
-      stats[key] = stats[key] || { draw: 0, win: 0, turns: 0, reasons: {} };
-      stats[key][s.winner === 'draw' ? 'draw' : 'win']++;
-      stats[key].turns += s.turn;
-      stats[key].reasons[s.endReason.replace(/^\S+ /, '… ')] = (stats[key].reasons[s.endReason.replace(/^\S+ /, '… ')] || 0) + 1;
-      games++;
-    }
+  for (let i = 0; i < 2; i++) {
+    const s = E.createGame({ decks: [D.PRESET_DECKS[keys[i]].cards, D.PRESET_DECKS[keys[i + 2]].cards], players: [{ name: 'a' }, { name: 'b' }], seed: 100 + i });
+    let n = 0;
+    while (!s.over && n++ < 400) E.applyMove(s, AI.chooseMove(s, { noise: 0 }));
+    assert(s.over);
   }
-  for (const [k, v] of Object.entries(stats)) {
-    console.log(`     ${k}: побед ${v.win}, ничьих ${v.draw}, ср. раундов ${(v.turns / (v.win + v.draw)).toFixed(1)}`, JSON.stringify(v.reasons));
+});
+
+test('ИИ не проигрывает случайному игроку и чаще побеждает', () => {
+  let wins = 0, losses = 0;
+  const keys = Object.keys(D.PRESET_DECKS);
+  for (let i = 0; i < 4; i++) {
+    const s = E.createGame({ decks: [D.PRESET_DECKS[keys[i]].cards, D.PRESET_DECKS.pyro.cards], players: [{ name: 'ai' }, { name: 'rnd' }], seed: 7 + i * 31 });
+    const rnd = randomBot(i + 1);
+    let n = 0;
+    while (!s.over && n++ < 400) E.applyMove(s, s.current === 0 ? AI.chooseMove(s, { noise: 0 }) : rnd(s));
+    if (s.winner === 0) wins++; else if (s.winner === 1) losses++;
   }
+  console.log(`     побед ${wins} из 4, поражений ${losses}`);
+  assert.strictEqual(losses, 0);
+  assert(wins >= 2);
 });
 
 console.log(`\n${passed} passed`);

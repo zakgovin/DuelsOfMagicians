@@ -12,7 +12,7 @@
     <section id="screen-menu" class="screen active">
       <div class="menu-card">
         <h1>Duels of Magicians</h1>
-        <p class="subtitle">Сплетайте узоры. Замыкайте заклинания. Ломайте чужие плетения.</p>
+        <p class="subtitle">Сплетайте узоры. Направляйте заклинания. Ломайте чужие плетения.</p>
 
         <div class="menu-grid">
           <div class="field">
@@ -25,13 +25,13 @@
 
           <div class="players">
             <div class="pcfg p0">
-              <label>Игрок 1</label>
+              <label>Игрок 1 · снизу</label>
               <input id="name-0" value="Маг Аметист" maxlength="20">
               <select id="deck-0"></select>
               <button class="ghost small" data-build="0">Собрать колоду…</button>
             </div>
             <div class="pcfg p1">
-              <label id="label-1">ИИ</label>
+              <label id="label-1">ИИ · сверху</label>
               <input id="name-1" value="Маг Янтарь" maxlength="20">
               <select id="deck-1"></select>
               <button class="ghost small" data-build="1">Собрать колоду…</button>
@@ -75,9 +75,10 @@
       <div class="builder-body">
         <div class="filters" id="builder-filters">
           <button data-f="all" class="on">Все</button>
+          <button data-f="focus">Фокусы</button>
           <button data-f="action">Действия</button>
           <button data-f="essence">Сущности</button>
-          <button data-f="target">Цели</button>
+          <button data-f="link">Связующие</button>
           <button data-f="combo">Комбо</button>
         </div>
         <div id="collection" class="collection"></div>
@@ -90,16 +91,19 @@
         <button class="ghost small" id="btn-menu">☰ Меню</button>
         <div id="turn-label" class="turn-label"></div>
         <div class="bar-right">
-          <button class="ghost small" id="btn-help">?</button>
+          <button class="ghost small" id="btn-help">Правила</button>
         </div>
       </header>
       <div class="game-body">
-        <aside class="mage-panel" id="mage-0"></aside>
-        <div class="board-wrap">
-          <div id="board" class="board"></div>
+        <div class="arena">
+          <div class="mage-strip" id="mage-top"></div>
+          <div class="board-row">
+            <div id="zones" class="zones"></div>
+            <div id="board" class="board"></div>
+          </div>
+          <div class="mage-strip" id="mage-bottom"></div>
           <div id="info" class="info">Выберите плетение в руке.</div>
         </div>
-        <aside class="mage-panel" id="mage-1"></aside>
         <aside class="log-panel">
           <h3>Хроника</h3>
           <div id="log" class="log"></div>

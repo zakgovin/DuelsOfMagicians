@@ -1,21 +1,31 @@
-// Duels of Magicians — интерфейс.
+// Duels of Magicians — интерфейс v0.2.
+// Игрок 0 всегда снизу, игрок 1 — сверху.
 (function () {
   'use strict';
   const D = window.DOM_DATA, E = window.DOM_ENGINE, AI = window.DOM_AI;
-  const { CARDS, CARD_BY_ID, COMPONENTS, PRESET_DECKS, RULES } = D;
+  const { CARDS, CARD_BY_ID, COMPONENTS, ELEMENTS, PRESET_DECKS, RULES } = D;
 
   const $ = (s) => document.querySelector(s);
   const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   const PLAYER_COLORS = ['#9b7bff', '#f2a93b'];
-  const KIND_COLORS = { action: '#ff6b6b', target: '#e9e1ff' };
+  const KIND_COLORS = { action: '#ff6b6b', focus: '#ffd479' };
   const ESS_COLORS = { fire: '#ff8a3d', water: '#4aa8ff', ice: '#bfe8ff', storm: '#ffe066', earth: '#c49a6c' };
   const compColor = (cid) => COMPONENTS[cid].kind === 'essence' ? ESS_COLORS[cid] : KIND_COLORS[COMPONENTS[cid].kind];
+  const ACTION_DESC = {
+    strike: 'урон = мощь',
+    ward: 'щит = мощь, +2 за стихию, Земля ×2',
+    heal: 'лечит на мощь, +2 за стихию, снимает статусы',
+    summon: 'существо со здоровьем мощь + 2, принимает удары на себя',
+    none: 'чары: эффекты стихии без урона',
+  };
+  const ROT_DEG = { 1: 0, 2: 90, 4: 180, 8: 270 };
 
   // ---------- Хранилище ----------
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* нет хранилища — не страшно */ } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* без хранилища тоже работает */ } },
   };
 
   // ---------- SVG плетения ----------
@@ -26,46 +36,61 @@
     let lines = '';
     for (const b of [1, 2, 4, 8]) if (conns & b) {
       const [x, y] = ends[b];
-      lines += `<line x1="50" y1="50" x2="${x}" y2="${y}" stroke="${col}" stroke-width="18" stroke-linecap="butt"/>`;
+      lines += `<line x1="50" y1="50" x2="${x}" y2="${y}" stroke="${col}" stroke-width="18"/>`;
       lines += `<line x1="50" y1="50" x2="${x}" y2="${y}" stroke="${burnt ? '#2a2638' : '#fff'}" stroke-opacity=".35" stroke-width="4"/>`;
     }
-    const ring = comps.length ? compColor(comps[0]) : col;
-    const ring2 = comps[1] ? compColor(comps[1]) : ring;
+    const isFocus = comps.includes('focus');
+    const shown = comps.filter((c) => c !== 'focus');
+    let arrow = '';
+    const fd = isFocus ? E.focusDir(conns) : null;
+    if (fd) {
+      const deg = ROT_DEG[fd.bit];
+      arrow = `<g transform="rotate(${deg} 50 50)"><polygon points="50,3 33,24 67,24" fill="${burnt ? '#5a5470' : '#ffd479'}" stroke="#0d0b16" stroke-width="2"/></g>`;
+    }
+    const ring = shown.length ? compColor(shown[0]) : isFocus ? '#ffd479' : col;
+    const ring2 = shown[1] ? compColor(shown[1]) : ring;
+    const g = (cid, x, fs) => `<text x="${x}" y="53" font-size="${fs}" fill="${burnt ? '#777' : compColor(cid)}" text-anchor="middle" dominant-baseline="middle">${COMPONENTS[cid].glyph}</text>`;
     let glyphs = '';
-    const g = (cid, x, fs) => `<text x="${x}" y="53" font-size="${fs}" fill="${compColor(cid)}" text-anchor="middle" dominant-baseline="middle">${COMPONENTS[cid].glyph}</text>`;
-    if (comps.length === 1) glyphs = g(comps[0], 50, 28);
-    else if (comps.length === 2) glyphs = g(comps[0], 38, 20) + g(comps[1], 63, 20);
-    return `<svg class="tile-svg" viewBox="0 0 100 100" aria-hidden="true" style="${burnt ? 'filter:grayscale(1);opacity:.55' : ''}">
+    if (shown.length === 1) glyphs = g(shown[0], 50, 26);
+    else if (shown.length === 2) glyphs = g(shown[0], 38, 19) + g(shown[1], 63, 19);
+    else if (isFocus) glyphs = `<circle cx="50" cy="50" r="8" fill="${burnt ? '#5a5470' : '#ffd479'}"/>`;
+    const r = comps.length ? 25 : 12;
+    return `<svg class="tile-svg" viewBox="0 0 100 100" aria-hidden="true" style="${burnt ? 'filter:grayscale(1);opacity:.5' : ''}">
       <rect x="1" y="1" width="98" height="98" rx="8" fill="${bg}"/>
       ${lines}
-      <circle cx="50" cy="50" r="27" fill="#0d0b16" stroke="${ring}" stroke-width="4"/>
-      ${comps[1] ? `<path d="M50 23 A27 27 0 0 1 50 77" fill="none" stroke="${ring2}" stroke-width="4"/>` : ''}
-      ${glyphs}
+      <circle cx="50" cy="50" r="${r}" fill="#0d0b16" stroke="${ring}" stroke-width="4"/>
+      ${shown[1] ? `<path d="M50 25 A25 25 0 0 1 50 75" fill="none" stroke="${ring2}" stroke-width="4"/>` : ''}
+      ${glyphs}${arrow}
     </svg>`;
   }
 
   function cardDesc(card) {
+    if (!card.comps.length) return 'Связующее';
     return card.comps.map((c) => COMPONENTS[c].name).join(' + ');
   }
   function cardKind(card) {
+    if (!card.comps.length) return 'link';
     if (card.comps.length > 1) return 'combo';
     return COMPONENTS[card.comps[0]].kind;
   }
+  const popcount = (m) => { let c = 0; while (m) { c += m & 1; m >>= 1; } return c; };
 
   // ---------- Колоды ----------
   function allDecks() {
     const out = Object.entries(PRESET_DECKS).map(([k, v]) => ({ key: 'preset:' + k, name: v.name + ' — ' + v.desc, cards: v.cards }));
-    const custom = store.get('dom_custom_decks', {});
-    for (const [k, v] of Object.entries(custom)) out.push({ key: 'custom:' + k, name: '★ ' + v.name, cards: v.cards });
+    const custom = store.get('dom2_custom_decks', {});
+    for (const [k, v] of Object.entries(custom)) {
+      if (v.cards.length === RULES.deckSize && v.cards.every((id) => CARD_BY_ID[id])) out.push({ key: 'custom:' + k, name: '★ ' + v.name, cards: v.cards });
+    }
     return out;
   }
   function deckByKey(key) { return allDecks().find((d) => d.key === key) || allDecks()[0]; }
 
-  // ---------- Настройки меню ----------
-  const setup = store.get('dom_setup', {
+  // ---------- Меню ----------
+  const setup = Object.assign({
     mode: 'ai', match: 'strict', burn: 'inactive',
     names: ['Маг Аметист', 'Маг Янтарь'], decks: ['preset:pyro', 'preset:storm'],
-  });
+  }, store.get('dom2_setup', {}));
 
   function bindSeg(id, key) {
     const seg = document.getElementById(id);
@@ -74,57 +99,41 @@
       b.onclick = () => { setup[key] = b.dataset.v; seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); refreshMenu(); };
     });
   }
-
   function fillDeckSelect(sel, value) {
     sel.innerHTML = '';
-    for (const d of allDecks()) { const o = el('option', null, d.name); o.value = d.key; sel.appendChild(o); }
+    for (const d of allDecks()) { const o = el('option', null, esc(d.name)); o.value = d.key; sel.appendChild(o); }
     sel.value = value;
     if (!sel.value) sel.selectedIndex = 0;
   }
-
   function refreshMenu() {
-    $('#label-1').textContent = setup.mode === 'ai' ? 'ИИ' : 'Игрок 2';
-    for (const i of [0, 1]) {
-      fillDeckSelect($('#deck-' + i), setup.decks[i]);
-      $('#name-' + i).value = setup.names[i];
-    }
-    store.set('dom_setup', setup);
+    $('#label-1').textContent = setup.mode === 'ai' ? 'ИИ · сверху' : 'Игрок 2 · сверху';
+    for (const i of [0, 1]) { fillDeckSelect($('#deck-' + i), setup.decks[i]); $('#name-' + i).value = setup.names[i]; }
+    store.set('dom2_setup', setup);
   }
-
   function initMenu() {
     bindSeg('opt-mode', 'mode'); bindSeg('opt-match', 'match'); bindSeg('opt-burn', 'burn');
     for (const i of [0, 1]) {
-      $('#deck-' + i).onchange = (e) => { setup.decks[i] = e.target.value; store.set('dom_setup', setup); };
-      $('#name-' + i).oninput = (e) => { setup.names[i] = e.target.value || ('Маг ' + (i + 1)); store.set('dom_setup', setup); };
+      $('#deck-' + i).onchange = (e) => { setup.decks[i] = e.target.value; store.set('dom2_setup', setup); };
+      $('#name-' + i).oninput = (e) => { setup.names[i] = e.target.value || ('Маг ' + (i + 1)); store.set('dom2_setup', setup); };
     }
     document.querySelectorAll('[data-build]').forEach((b) => (b.onclick = () => openBuilder(+b.dataset.build)));
     $('#btn-start').onclick = startGame;
     $('#btn-rules').onclick = showRules;
     refreshMenu();
   }
-
-  function show(id) {
-    document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
-  }
+  function show(id) { document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === id)); }
 
   // ---------- Конструктор колоды ----------
   const builder = { who: 0, counts: {}, filter: 'all' };
-
+  function loadCounts(cards) { builder.counts = {}; for (const id of cards) builder.counts[id] = (builder.counts[id] || 0) + 1; }
   function openBuilder(who) {
     builder.who = who;
-    builder.counts = {};
-    for (const id of deckByKey(setup.decks[who]).cards) builder.counts[id] = (builder.counts[id] || 0) + 1;
+    loadCounts(deckByKey(setup.decks[who]).cards);
     $('#builder-who').textContent = setup.names[who];
     const ps = $('#builder-preset');
     ps.innerHTML = '<option value="">Загрузить готовую…</option>';
-    for (const d of allDecks()) { const o = el('option', null, d.name); o.value = d.key; ps.appendChild(o); }
-    ps.onchange = () => {
-      if (!ps.value) return;
-      builder.counts = {};
-      for (const id of deckByKey(ps.value).cards) builder.counts[id] = (builder.counts[id] || 0) + 1;
-      ps.value = '';
-      renderBuilder();
-    };
+    for (const d of allDecks()) { const o = el('option', null, esc(d.name)); o.value = d.key; ps.appendChild(o); }
+    ps.onchange = () => { if (!ps.value) return; loadCounts(deckByKey(ps.value).cards); ps.value = ''; renderBuilder(); };
     document.querySelectorAll('#builder-filters button').forEach((b) => {
       b.onclick = () => { builder.filter = b.dataset.f; document.querySelectorAll('#builder-filters button').forEach((x) => x.classList.toggle('on', x === b)); renderBuilder(); };
     });
@@ -133,14 +142,12 @@
     renderBuilder();
     show('screen-builder');
   }
-
-  function builderTotal() { return Object.values(builder.counts).reduce((a, b) => a + b, 0); }
-
+  const builderTotal = () => Object.values(builder.counts).reduce((a, b) => a + b, 0);
   function renderBuilder() {
     const col = $('#collection');
     col.innerHTML = '';
     for (const card of CARDS) {
-      if (builder.filter !== 'all' && cardKind(card) !== builder.filter) continue;
+      if (builder.filter !== 'all' && cardKind(card) !== builder.filter && !(builder.filter === 'focus' && card.comps.includes('focus'))) continue;
       const n = builder.counts[card.id] || 0;
       const box = el('div', 'ccard' + (n ? ' in' : ''));
       box.innerHTML = `${tileSVG(card.conns, card.comps, null, false)}
@@ -148,6 +155,7 @@
         <div class="cdesc">${cardDesc(card)}<br>связей: ${popcount(card.conns)} · мана: ${card.cost}</div>`;
       const ctr = el('div', 'counter');
       const minus = el('button', null, '−'), plus = el('button', null, '+'), num = el('span', null, String(n));
+      minus.setAttribute('aria-label', 'Убрать ' + card.name); plus.setAttribute('aria-label', 'Добавить ' + card.name);
       minus.onclick = () => { if (n > 0) { builder.counts[card.id] = n - 1; renderBuilder(); } };
       plus.onclick = () => { if (n < RULES.maxCopies && builderTotal() < RULES.deckSize) { builder.counts[card.id] = n + 1; renderBuilder(); } };
       minus.disabled = n === 0;
@@ -162,44 +170,37 @@
     c.className = 'pill ' + (t === RULES.deckSize ? 'good' : 'bad');
     $('#builder-save').disabled = t !== RULES.deckSize;
   }
-
   function saveBuilder() {
     const cards = [];
     for (const [id, n] of Object.entries(builder.counts)) for (let i = 0; i < n; i++) cards.push(id);
     if (cards.length !== RULES.deckSize) return;
-    const custom = store.get('dom_custom_decks', {});
+    const custom = store.get('dom2_custom_decks', {});
     const key = 'p' + builder.who;
     custom[key] = { name: 'Колода ' + setup.names[builder.who], cards };
-    store.set('dom_custom_decks', custom);
+    store.set('dom2_custom_decks', custom);
     setup.decks[builder.who] = 'custom:' + key;
     refreshMenu();
     show('screen-menu');
   }
 
-  function popcount(m) { let c = 0; while (m) { c += m & 1; m >>= 1; } return c; }
-
   // ---------- Игра ----------
-  const ui = { state: null, sel: null, rot: 0, hover: null, touchPending: null, hoverTile: null, revealed: null, aiTimer: null, lastPointer: 'mouse', cells: [] };
+  const ui = { state: null, sel: null, rot: 0, hover: null, touchPending: null, revealed: null, aiTimer: null, lastPointer: 'mouse', cells: [] };
 
   function humanCanAct() {
     const s = ui.state;
     if (!s || s.over) return false;
-    const p = s.players[s.current];
-    return !p.ai && ui.revealed === s.current;
+    return !s.players[s.current].ai && ui.revealed === s.current;
   }
-
-  // Чью руку показываем
+  // Чью руку и чьи зоны показываем
   function viewer() {
-    const s = ui.state;
     if (setup.mode === 'ai') return 0;
-    return ui.revealed != null ? ui.revealed : s.current;
+    return ui.revealed != null ? ui.revealed : ui.state.current;
   }
 
   function startGame() {
     clearTimeout(ui.aiTimer);
-    const decks = [deckByKey(setup.decks[0]).cards, deckByKey(setup.decks[1]).cards];
     ui.state = E.createGame({
-      decks,
+      decks: [deckByKey(setup.decks[0]).cards, deckByKey(setup.decks[1]).cards],
       players: [{ name: setup.names[0] }, { name: setup.names[1], ai: setup.mode === 'ai' }],
       options: { matchMode: setup.match, burnMode: setup.burn },
     });
@@ -210,39 +211,35 @@
   }
 
   function buildBoard() {
+    const s = ui.state;
     const b = $('#board');
     b.innerHTML = '';
+    b.style.setProperty('--cols', s.w);
+    b.style.setProperty('--rows', s.h);
     ui.cells = [];
-    const n = ui.state.size;
-    b.style.setProperty('--n', n);
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) {
       const c = el('div', 'cell');
-      c.dataset.x = x; c.dataset.y = y;
       c.addEventListener('pointerdown', (e) => { ui.lastPointer = e.pointerType; });
-      c.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') { ui.hover = [x, y]; renderBoard(); renderInfo(); } });
+      c.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') { ui.hover = [x, y]; renderHover(); } });
       c.addEventListener('click', () => onCellClick(x, y));
       c.addEventListener('contextmenu', (e) => { e.preventDefault(); rotate(); });
       b.appendChild(c);
       ui.cells.push(c);
     }
-    b.onpointerleave = () => { if (ui.lastPointer === 'mouse') { ui.hover = null; renderBoard(); renderInfo(); } };
+    b.onpointerleave = () => { if (ui.lastPointer === 'mouse') { ui.hover = null; renderHover(); } };
   }
 
   function onCellClick(x, y) {
-    const s = ui.state;
-    const t = E.cell(s, x, y);
+    const t = E.cell(ui.state, x, y);
     if (ui.sel == null || !humanCanAct() || t) {
       ui.hover = [x, y]; ui.touchPending = null;
-      renderBoard(); renderInfo();
+      renderHover();
       return;
     }
-    if (ui.lastPointer !== 'mouse') {
-      // на тач-экране: первое касание — предпросмотр, второе — подтверждение
-      if (!ui.touchPending || ui.touchPending[0] !== x || ui.touchPending[1] !== y) {
-        ui.touchPending = [x, y]; ui.hover = [x, y];
-        renderBoard(); renderInfo();
-        return;
-      }
+    if (ui.lastPointer !== 'mouse' && (!ui.touchPending || ui.touchPending[0] !== x || ui.touchPending[1] !== y)) {
+      ui.touchPending = [x, y]; ui.hover = [x, y];
+      renderHover();
+      return;
     }
     tryPlace(x, y);
   }
@@ -258,10 +255,12 @@
     const s = ui.state;
     const card = selectedCard();
     if (!card) return;
-    const p = s.players[s.current];
-    if (card.cost > p.mana) { flashInfo('<span class="bad">Не хватает маны.</span>'); return; }
-    const ok = E.applyMove(s, { type: 'place', handIndex: ui.sel, x, y, rot: ui.rot });
-    if (!ok) { flashInfo('<span class="bad">Сюда это плетение не встаёт: стороны не совпадают с соседями.</span>'); return; }
+    const cost = E.placeCost(s, s.current, card.id, y);
+    if (cost.total > s.players[s.current].mana) { flashInfo(`<span class="bad">Не хватает маны: нужно ${cost.total}.</span>`); return; }
+    if (!E.applyMove(s, { type: 'place', handIndex: ui.sel, x, y, rot: ui.rot })) {
+      flashInfo('<span class="bad">Сюда это плетение не встаёт: стороны не совпадают с соседями. Поверните его (R).</span>');
+      return;
+    }
     ui.sel = null; ui.touchPending = null;
     afterMove();
   }
@@ -269,24 +268,25 @@
   function rotate() {
     if (ui.sel == null) return;
     ui.rot = (ui.rot + 1) % 4;
-    renderHand(); renderBoard(); renderInfo();
+    renderHand(); renderHover();
   }
 
   function afterMove(initial) {
     const s = ui.state;
     renderAll();
-    for (const c of s.lastCast) for (const [x, y] of c.cells) {
-      const node = ui.cells[y * s.size + x];
-      node.classList.remove('flash'); void node.offsetWidth; node.classList.add('flash');
+    for (const c of s.lastCast) {
+      for (const [x, y] of c.cells.concat(...c.beams)) {
+        const node = ui.cells[y * s.w + x];
+        node.classList.remove('flash'); void node.offsetWidth; node.classList.add('flash');
+      }
     }
     if (s.over) { setTimeout(showGameOver, s.lastCast.length ? 900 : 200); return; }
     const p = s.players[s.current];
     if (p.ai) {
       ui.aiTimer = setTimeout(() => {
-        const mv = AI.chooseMove(s, { noise: 0.4 });
-        E.applyMove(s, mv);
+        E.applyMove(s, AI.chooseMove(s, { noise: 0.2 }));
         afterMove();
-      }, s.lastCast.length ? 1100 : 650);
+      }, s.lastCast.length ? 1200 : 600);
     } else if (setup.mode === 'hotseat' && ui.revealed !== s.current) {
       ui.revealed = null;
       renderAll();
@@ -297,8 +297,43 @@
     }
   }
 
+  // ---------- Что сейчас под курсором ----------
+  // Возвращает { recipe, forecast, group, extra } для подсветки и пояснения
+  function hoverModel() {
+    const s = ui.state;
+    if (!s || !ui.hover) return null;
+    const key = [ui.hover, ui.sel, ui.rot, s.nextTileId, s.current, s.log.length, ui.revealed].join('|');
+    if (ui._hmKey !== key) { ui._hmKey = key; ui._hm = computeHoverModel(s); }
+    return ui._hm;
+  }
+  function computeHoverModel(s) {
+    const [x, y] = ui.hover;
+    const t = E.cell(s, x, y);
+    if (t && !t.burnt) {
+      const g = E.groupOf(s, t);
+      const fc = E.forecast(s, g);
+      return { kind: 'tile', tile: t, group: g.map((q) => [q.x, q.y]), recipe: fc.r, forecast: fc, open: E.openEnds(s, g).length };
+    }
+    if (t) return { kind: 'burnt', tile: t };
+    const card = selectedCard();
+    if (card && humanCanAct()) {
+      const pv = E.previewPlacement(s, ui.sel, x, y, ui.rot);
+      if (!pv) return null;
+      if (!pv.legal) return { kind: 'ghost', pv, card };
+      const fc = pv.casts[0] || pv.ifClosed;
+      return { kind: 'ghost', pv, card, group: pv.group, recipe: fc.r, forecast: fc, closes: pv.casts.length > 0, open: pv.openEnds };
+    }
+    return { kind: 'empty' };
+  }
+
+  function beamClass(r) {
+    if (r.kind !== 'spell') return 'neutral';
+    return r.action && r.action !== 'strike' ? 'benef' : '';
+  }
+
   // ---------- Рендер ----------
-  function renderAll() { renderTurn(); renderMages(); renderBoard(); renderHand(); renderLog(); renderInfo(); }
+  function renderHover() { renderBoard(); renderMages(); renderInfo(); }
+  function renderAll() { renderTurn(); renderMages(); renderZones(); renderBoard(); renderHand(); renderLog(); renderInfo(); }
 
   function renderTurn() {
     const s = ui.state;
@@ -307,27 +342,51 @@
       `<span class="dot" style="background:${PLAYER_COLORS[s.current]}"></span>Раунд ${s.turn} · ходит ${esc(p.name)}${p.ai ? ' (думает…)' : ''}`;
   }
 
+  function mageHTML(i, hm) {
+    const s = ui.state;
+    const m = s.players[i];
+    const st = Object.entries(m.statuses).map(([k, v]) => `<span class="status ${k}">${E.STATUS_NAMES[k]}${k !== 'statue' ? ' ' + v : ''}</span>`).join('');
+    let cr = '';
+    if (m.creature) {
+      const c = m.creature;
+      const cst = Object.entries(c.statuses).map(([k, v]) => `<span class="status ${k}">${E.STATUS_NAMES[k]} ${v}</span>`).join('');
+      cr = `<span class="creature" title="${esc(E.CREATURES[c.kind].ability)}">${c.glyph} ${c.name} ${c.hp}/${c.maxHp} ${cst}</span>`;
+    }
+    return `
+      <div class="mname"><span style="color:${PLAYER_COLORS[i]}">${esc(m.name)}</span><small>${i === 1 ? 'сверху' : 'снизу'}${m.ai ? ' · ИИ' : ''}</small></div>
+      <div class="mstat">♥ <div class="barv hp"><i style="width:${Math.max(0, m.hp) / RULES.maxHp * 100}%"></i></div><b>${m.hp}</b></div>
+      <div class="mstat">✦ <div class="barv mana"><i style="width:${Math.min(100, m.mana / RULES.startMana * 100)}%"></i></div><b>${m.mana}</b></div>
+      <div class="mstat">⛨ <b>${m.shield}</b></div>
+      <div class="mstat">колода <b>${m.deck.length}</b></div>
+      ${cr}
+      <div class="statuses">${st}</div>`;
+  }
+
   function renderMages() {
     const s = ui.state;
-    s.players.forEach((m, i) => {
-      const box = $('#mage-' + i);
-      box.className = `mage-panel p${i}` + (s.current === i && !s.over ? ' active' : '');
-      const st = Object.entries(m.statuses).map(([k, v]) => `<span class="status ${k}">${E.STATUS_NAMES[k]}${k !== 'statue' ? ' ' + v : ''}</span>`).join('');
-      let cr = '';
-      if (m.creature) {
-        const c = m.creature;
-        const cst = Object.entries(c.statuses).map(([k, v]) => `<span class="status ${k}">${E.STATUS_NAMES[k]} ${v}</span>`).join('');
-        cr = `<div class="creature">${c.glyph} <b>${c.name}</b> — ${c.hp}/${c.maxHp}<div class="statuses">${cst}</div></div>`;
-      }
-      box.innerHTML = `
-        <h3><span style="color:${PLAYER_COLORS[i]}">${esc(m.name)}</span><span class="small-muted">${m.ai ? 'ИИ' : ''}</span></h3>
-        <div class="stat">Здоровье <div class="barv hp"><i style="width:${Math.max(0, m.hp) / RULES.maxHp * 100}%"></i></div><b>${m.hp}</b></div>
-        <div class="stat">Мана <div class="barv mana"><i style="width:${m.mana / RULES.startMana * 100}%"></i></div><b>${m.mana}</b></div>
-        <div class="stat">Щит <span></span><b>${m.shield}</b></div>
-        <div class="small-muted">Колода: ${m.deck.length} · Рука: ${m.hand.length}</div>
-        <div class="statuses">${st || '<span class="small-muted">без статусов</span>'}</div>
-        ${cr}`;
-    });
+    const hm = hoverModel();
+    const marks = [null, null];
+    if (hm && hm.recipe && hm.recipe.kind === 'spell') {
+      for (const b of hm.recipe.beams) if (b.target != null) marks[b.target] = beamClass(hm.recipe) === 'benef' ? 'benef' : 'harm';
+    }
+    for (const [id, i] of [['#mage-top', 1], ['#mage-bottom', 0]]) {
+      const box = $(id);
+      box.className = `mage-strip p${i}` + (s.current === i && !s.over ? ' active' : '') + (marks[i] ? ' ' + marks[i] : '');
+      box.innerHTML = mageHTML(i, hm);
+    }
+  }
+
+  function renderZones() {
+    const s = ui.state;
+    const v = viewer();
+    const z = $('#zones');
+    z.innerHTML = '';
+    for (let y = 0; y < s.h; y++) {
+      const c = E.zoneSurcharge(s, v, y);
+      const span = el('span', 'z' + c, c ? '+' + c : '0');
+      span.title = c ? `Доплата за дальность: +${c} маны` : 'Своя зона: без доплаты';
+      z.appendChild(span);
+    }
   }
 
   function legalSet() {
@@ -336,7 +395,11 @@
     const set = new Set();
     if (!card || !humanCanAct()) return set;
     const conns = E.rotateMask(card.conns, ui.rot);
-    for (let y = 0; y < s.size; y++) for (let x = 0; x < s.size; x++) if (E.canPlace(s, x, y, conns)) set.add(y * s.size + x);
+    const mana = s.players[s.current].mana;
+    for (let y = 0; y < s.h; y++) {
+      if (E.placeCost(s, s.current, card.id, y).total > mana) continue;
+      for (let x = 0; x < s.w; x++) if (E.canPlace(s, x, y, conns)) set.add(y * s.w + x);
+    }
     return set;
   }
 
@@ -345,30 +408,42 @@
     if (!s) return;
     const legal = legalSet();
     const openSet = new Set();
-    for (const g of E.activeGroups(s)) for (const e of E.openEnds(s, g)) openSet.add(e.y * s.size + e.x);
-    let groupIds = new Set();
-    const hv = ui.hover && E.cell(s, ui.hover[0], ui.hover[1]);
-    if (hv && !hv.burnt) groupIds = new Set(E.groupOf(s, hv).map((t) => t.id));
+    for (const g of E.activeGroups(s)) for (const e of E.openEnds(s, g)) openSet.add(e.y * s.w + e.x);
+    const hm = hoverModel();
+    const inGroup = new Set(), path = new Map();
+    let pathCls = '';
+    if (hm && hm.group) {
+      for (const [x, y] of hm.group) inGroup.add(y * s.w + x);
+      if (hm.recipe && hm.recipe.kind === 'spell') {
+        pathCls = beamClass(hm.recipe);
+        const destroys = hm.recipe.element === 'earth+fire' || hm.recipe.element === 'earth+storm';
+        for (const b of hm.recipe.beams) for (const [x, y] of b.cells) path.set(y * s.w + x, { arrow: b.dir.arrow, destroys });
+      }
+    }
     const card = selectedCard();
+    const v = viewer();
     for (let i = 0; i < ui.cells.length; i++) {
       const node = ui.cells[i];
       const t = s.board[i];
-      const x = i % s.size, y = Math.floor(i / s.size);
+      const x = i % s.w, y = Math.floor(i / s.w);
       const isHover = ui.hover && ui.hover[0] === x && ui.hover[1] === y;
-      let cls = 'cell';
+      const zc = E.zoneSurcharge(s, v, y);
+      let cls = 'cell' + (zc ? ' z' + zc : '');
       let html = '';
-      if (t) {
-        html = tileSVG(t.conns, CARD_BY_ID[t.cardId].comps, t.owner, t.burnt);
-        if (groupIds.has(t.id)) cls += ' ingroup';
-      } else {
+      if (t) html = tileSVG(t.conns, CARD_BY_ID[t.cardId].comps, t.owner, t.burnt);
+      else {
         if (legal.has(i)) cls += ' legal';
         if (openSet.has(i)) cls += ' open-end';
         if (isHover && card && humanCanAct()) {
           html = tileSVG(E.rotateMask(card.conns, ui.rot), card.comps, s.current, false);
-          cls += ' ghost ' + (legal.has(i) && card.cost <= s.players[s.current].mana ? 'ok' : 'bad');
+          cls += ' ghost ' + (legal.has(i) ? 'ok' : 'bad');
         }
       }
-      if (node.className.replace(' flash', '') !== cls) node.className = cls + (node.classList.contains('flash') ? ' flash' : '');
+      if (inGroup.has(i)) cls += ' ingroup';
+      const p = path.get(i);
+      if (p) { cls += ' path' + (pathCls ? ' ' + pathCls : '') + (p.destroys ? ' destroy' : ''); html += `<span class="beam">${p.arrow}</span>`; }
+      const flash = node.classList.contains('flash');
+      node.className = cls + (flash ? ' flash' : '');
       if (node._html !== html) { node.innerHTML = html; node._html = html; }
     }
   }
@@ -383,17 +458,17 @@
     p.hand.forEach((id, i) => {
       const card = CARD_BY_ID[id];
       const box = el('div', 'hcard');
-      if (hidden) { box.classList.add('hidden-card'); box.innerHTML = '<div style="height:60px"></div><div class="cname">?</div>'; h.appendChild(box); return; }
+      if (hidden) { box.classList.add('hidden-card'); box.innerHTML = '<div style="height:58px"></div><div class="cname">?</div>'; h.appendChild(box); return; }
       const mine = vi === s.current && humanCanAct();
       if (ui.sel === i && mine) box.classList.add('sel');
       if (card.cost > p.mana || !mine) box.classList.add('dim');
-      const rot = ui.sel === i ? ui.rot : 0;
+      const rot = ui.sel === i ? ui.rot : defaultRotation(card, vi);
       box.innerHTML = `<span class="cost">${card.cost}✦</span>${tileSVG(E.rotateMask(card.conns, rot), card.comps, vi, false)}<div class="cname">${card.name}</div><div class="small-muted">${cardDesc(card)}</div>`;
-      box.title = `${card.name}: ${cardDesc(card)}. Стоимость ${card.cost}.`;
+      box.title = `${card.name}: ${cardDesc(card)}. Базовая стоимость ${card.cost} (+ доплата за дальность).`;
       box.onclick = () => {
         if (!mine) return;
         if (ui.sel === i) rotate();
-        else { ui.sel = i; ui.rot = 0; ui.touchPending = null; renderHand(); renderBoard(); renderInfo(); }
+        else { ui.sel = i; ui.rot = defaultRotation(card); ui.touchPending = null; renderHand(); renderHover(); }
       };
       h.appendChild(box);
     });
@@ -401,6 +476,14 @@
     $('#btn-rotate').disabled = !can || ui.sel == null;
     $('#btn-discard').disabled = !can || ui.sel == null;
     $('#btn-pass').disabled = !can;
+  }
+
+  // Фокус по умолчанию смотрит на противника
+  function defaultRotation(card, who) {
+    if (!card.comps.includes('focus')) return 0;
+    const want = (who != null ? who : ui.state.current) === 0 ? 1 : 4; // нижний стреляет вверх, верхний — вниз
+    for (let r = 0; r < 4; r++) { const d = E.focusDir(E.rotateMask(card.conns, r)); if (d && d.bit === want) return r; }
+    return 0;
   }
 
   function renderLog() {
@@ -411,16 +494,26 @@
   }
 
   let infoFlash = null;
-  function flashInfo(html) { infoFlash = html; renderInfo(); setTimeout(() => { infoFlash = null; renderInfo(); }, 1800); }
+  function flashInfo(html) { infoFlash = html; renderInfo(); setTimeout(() => { infoFlash = null; renderInfo(); }, 2000); }
 
-  function describeGroup(s, g) {
-    const a = E.analyze(s, g, null);
-    const ends = E.openEnds(s, g).length;
+  // Состав узора → итог
+  function recipeHTML(r) {
     const parts = [];
-    if (a.actions.size) parts.push([...a.actions].map((x) => COMPONENTS[x].name).join(', '));
-    if (a.essences.length) parts.push(a.essences.map((x) => COMPONENTS[x].name).join(', '));
-    const tg = [...a.targets].map((x) => COMPONENTS[x].name).join(', ') + (a.rawTargets.size ? '' : ' (по умолч.)');
-    return `Узор: <b>${g.length}</b> плетений (мощь ${a.P}) · ${parts.join(' · ') || 'без действий'} → ${tg} · заклинатель: <b>${esc(s.players[a.caster].name)}</b> · открытых связей: <b>${ends}</b>`;
+    for (const a of r.actionIds) parts.push(`${COMPONENTS[a].glyph} ${COMPONENTS[a].name}${r.actions[a] > 1 ? ' ×' + r.actions[a] : ''}`);
+    for (const e of r.essIds) parts.push(`${COMPONENTS[e].glyph} ${COMPONENTS[e].name}${r.essences[e] > 1 ? ' ×' + r.essences[e] : ''}`);
+    for (const b of r.beams) parts.push(`➤ фокус ${b.dir.arrow}`);
+    const comp = parts.join(' · ') || 'пустые связующие';
+    let result;
+    if (r.kind === 'unstable') result = `<span class="bad">Нестабильно (${r.reason}): при замыкании взорвётся и снесёт плетения вокруг.</span>`;
+    else if (r.kind === 'fizzle') result = `<span class="bad">Рассеется: ${r.reason}.</span>`;
+    else {
+      const el = ELEMENTS[r.element];
+      const act = ACTION_DESC[r.action || 'none'];
+      const elDesc = r.element === 'pure' ? '' : ` · ${el.name}: ${el.desc}`;
+      result = `<span class="spell">«${esc(r.name)}»</span> — ${act}${r.action === 'strike' || !r.action ? elDesc : ''}`;
+      if (r.beams.length > 1) result += ` · мощь делится на ${r.beams.length} луча`;
+    }
+    return `<span class="recipe">${comp}</span> → ${result}<br>Узор: ${r.S} плет., мощь <b>${r.P}</b>${r.beams.length > 1 ? ` (по ${r.beamPower} на луч)` : ''}.`;
   }
 
   function renderInfo() {
@@ -428,31 +521,37 @@
     const box = $('#info');
     if (!s) return;
     if (infoFlash) { box.innerHTML = infoFlash; return; }
-    const hv = ui.hover;
+    const hm = hoverModel();
     const card = selectedCard();
-    if (hv) {
-      const t = E.cell(s, hv[0], hv[1]);
-      if (t) {
-        const c = CARD_BY_ID[t.cardId];
-        box.innerHTML = t.burnt ? `Выгоревшее плетение «${c.name}» (${esc(s.players[t.owner].name)}). Связи в него закрыты.` :
-          `«${c.name}» — ${cardDesc(c)} (${esc(s.players[t.owner].name)})<br>${describeGroup(s, E.groupOf(s, t))}`;
-        return;
-      }
-      if (card && humanCanAct()) {
-        const pv = E.previewPlacement(s, s.players[s.current].hand[ui.sel], hv[0], hv[1], ui.rot);
-        if (!pv || !pv.legal) { box.innerHTML = '<span class="bad">Нельзя: стороны не совпадают с соседними плетениями.</span> Поверните плетение (R).'; return; }
-        if (card.cost > s.players[s.current].mana) { box.innerHTML = '<span class="bad">Не хватает маны.</span>'; return; }
-        let txt = `«${card.name}»: узор станет из <b>${pv.groupSize}</b> плетений, открытых связей: <b>${pv.openEnds}</b>.`;
-        for (const c of pv.casts) {
-          txt += `<br><span class="ok">✦ Замкнёт заклинание «${c.name}»</span> (мощь ${c.P}) → ${c.targets.map((x) => COMPONENTS[x].name).join(', ')}, заклинатель: <b>${esc(s.players[c.caster].name)}</b>`;
-        }
-        if (ui.lastPointer !== 'mouse') txt += '<br><i>Коснитесь ещё раз, чтобы сплести.</i>';
-        box.innerHTML = txt;
-        return;
-      }
+    if (hm && hm.kind === 'burnt') {
+      box.innerHTML = `Выгоревшее плетение «${CARD_BY_ID[hm.tile.cardId].name}». Связи, упёршиеся в него, закрыты.`;
+      return;
     }
-    if (card && humanCanAct()) { box.innerHTML = `Выбрано «${card.name}» (${cardDesc(card)}, ${card.cost} маны). Наведите на клетку; R или правый клик — повернуть.`; return; }
-    if (humanCanAct()) { box.innerHTML = 'Выберите плетение в руке. Наведите на плетение на поле, чтобы увидеть его узор.'; return; }
+    if (hm && hm.kind === 'tile') {
+      const c = CARD_BY_ID[hm.tile.cardId];
+      const when = hm.open ? `Если замкнуть сейчас (осталось связей: <b>${hm.open}</b>)` : 'Сработает';
+      box.innerHTML = `«${c.name}» (${esc(s.players[hm.tile.owner].name)}).<br>${recipeHTML(hm.recipe)}<br>${when}: <b>${esc(hm.forecast.parts.join('; '))}</b>`;
+      return;
+    }
+    if (hm && hm.kind === 'ghost') {
+      const pv = hm.pv;
+      const c = pv.cost;
+      const costTxt = `Стоимость: ${c.base}` + (c.zone ? ` + ${c.zone} за дальность` : '') + (c.mire ? ' + 1 вязкость' : '') + (c.blind ? ' + 2 ослепление' : '') + ` = <b>${c.total}</b> маны`;
+      if (!pv.legal) { box.innerHTML = `<span class="bad">Нельзя: стороны не совпадают с соседними плетениями.</span> Поверните плетение (R). ${costTxt}.`; return; }
+      let txt = `«${hm.card.name}» — ${costTxt}${pv.affordable ? '' : ' <span class="bad">(не хватает)</span>'}.<br>${recipeHTML(hm.recipe)}<br>`;
+      txt += hm.closes ? `<span class="ok">✦ Замкнёт узор:</span> <b>${esc(hm.forecast.parts.join('; '))}</b>` :
+        `Открытых связей останется: <b>${hm.open}</b>. Если замкнуть сейчас: ${esc(hm.forecast.parts.join('; '))}`;
+      if (ui.lastPointer !== 'mouse') txt += '<br><i>Коснитесь ещё раз, чтобы сплести.</i>';
+      box.innerHTML = txt;
+      return;
+    }
+    if (hm && hm.kind === 'empty' && ui.hover) {
+      const z = E.zoneSurcharge(s, viewer(), ui.hover[1]);
+      box.innerHTML = (z ? `Ряд в ${z === 2 ? 'зоне противника' : 'середине поля'}: доплата <b>+${z}</b> маны за плетение.` : 'Ваша зона: без доплаты.') + ' Наведите на плетение, чтобы увидеть узор и траекторию.';
+      return;
+    }
+    if (card && humanCanAct()) { box.innerHTML = `Выбрано «${card.name}» (${cardDesc(card)}). Наведите на клетку; R или правый клик — повернуть.`; return; }
+    if (humanCanAct()) { box.innerHTML = 'Выберите плетение в руке. Наведите на плетение на поле — покажу узор, траекторию и итог.'; return; }
     box.innerHTML = s.over ? esc(s.endReason) : 'Ход противника…';
   }
 
@@ -465,51 +564,44 @@
     c.appendChild(row);
     o.classList.remove('hidden');
   }
-
   function showHandover() {
     const s = ui.state;
     const p = s.players[s.current];
-    overlay(`<h2 style="color:${PLAYER_COLORS[s.current]}">Ход: ${esc(p.name)}</h2><p>Передайте устройство. Рука противника скрыта.</p>`,
+    overlay(`<h2 style="color:${PLAYER_COLORS[s.current]}">Ход: ${esc(p.name)} (${s.current === 1 ? 'сверху' : 'снизу'})</h2><p>Передайте устройство. Рука противника скрыта.</p>`,
       [['Я готов', 'primary', () => { ui.revealed = s.current; renderAll(); }]]);
   }
-
   function showGameOver() {
     const s = ui.state;
     const title = s.winner === 'draw' ? 'Ничья' : `Победа: ${esc(s.players[s.winner].name)}`;
     overlay(`<h2>${title}</h2><p>${esc(s.endReason)}</p><p class="small-muted">Раундов: ${s.turn}. Здоровье: ${s.players.map((m) => esc(m.name) + ' ' + m.hp).join(' · ')}</p>`,
       [['Реванш', 'primary', startGame], ['В меню', 'ghost', () => show('screen-menu')], ['Посмотреть поле', 'ghost', null]]);
   }
-
   function showRules() {
+    const combos = Object.entries(ELEMENTS).filter(([k]) => k.includes('+'))
+      .map(([k, v]) => `<tr><td>${k.split('+').map((e) => COMPONENTS[e].glyph).join(' + ')} ${v.name}</td><td>${v.desc}</td></tr>`).join('');
+    const singles = ['fire', 'water', 'ice', 'storm', 'earth'].map((k) => `<tr><td>${COMPONENTS[k].glyph} ${ELEMENTS[k].name}</td><td>${ELEMENTS[k].desc}</td></tr>`).join('');
     overlay(`<div class="rules">
-      <h2>Правила кратко</h2>
-      <p>Поле 10×10. Игроки по очереди выкладывают <b>плетения</b> из руки. У плетения 0–4 <b>связи</b> и компоненты: <b>Действие</b> (что делать), <b>Сущность</b> (чем) и <b>Цель</b> (на кого).</p>
-      <h3>Узоры</h3>
-      <p>Плетения, соединённые совпадающими связями, образуют <b>узор</b>. Когда у узора не остаётся связей, смотрящих в пустые клетки, он замыкается и срабатывает как <b>заклинание</b>. Связь, упёршаяся в край поля или в выгоревшее плетение, закрыта.</p>
-      <p>Мощь растёт быстрее размера: 1→1, 2→2, 3→4, 4→6, 5→8, дальше +1. Узор из одного плетения не накладывает статусов.</p>
-      <p><b>Заклинатель</b> — владелец большинства плетений узора (при равенстве — тот, кто замкнул). «На себя»/«На противника» считаются от заклинателя. Встраивайтесь в чужие узоры, чтобы перенаправить или ослабить их!</p>
-      <h3>Сущности</h3>
-      <table>
-        <tr><td>💧 Вода</td><td>Мокрый (3 хода)</td></tr>
-        <tr><td>❄ Лёд</td><td>Озноб → Заморожен (пропуск хода) → Ледяная статуя (поражение). Мокрого сразу замораживает.</td></tr>
-        <tr><td>⚡ Молния</td><td>+1 урона; по мокрому ×2 и оглушение</td></tr>
-        <tr><td>🔥 Огонь</td><td>+2 урона и горение; по мокрому — пар (без бонуса); растапливает лёд</td></tr>
-        <tr><td>⛰ Земля</td><td>+1 урона; щит с Землёй вдвое сильнее; голем крепче</td></tr>
-      </table>
-      <h3>Действия</h3>
-      <p>⚔ Удар — урон = мощь. ✚ Исцеление, ⛨ Щит, ♞ Призыв существа (принимает удары на себя), ✧ Очищение (на себя — снимает статусы; на врага — развеивает щит).</p>
-      <h3>Цели</h3>
-      <p>◎ противник, ☉ себя, ☯ оба мага, ▦ поле (Удар/Огонь — разрушает плетения вокруг; Вода — лужа под противником).</p>
+      <h2>Правила</h2>
+      <p>Вы снизу, противник сверху. Поле ${RULES.width}×${RULES.height}. По очереди выкладывайте <b>плетения</b> из руки. Плетения, соединённые совпадающими связями, образуют <b>узор</b>. Когда у узора не остаётся связей в пустые клетки, он срабатывает. Край поля и выгоревшие плетения закрывают связи.</p>
+      <h3>Куда летит заклинание</h3>
+      <p><b>➤ Фокус</b> — концевое плетение со стрелкой. Заклинание вылетает из него по прямой в сторону стрелки. Ушло за верхний край — попало в верхнего мага, за нижний — в нижнего, вбок — улетело мимо. Кто сплёл узор, не важно: важно, куда смотрит стрелка. Узор без фокуса рассеивается. Несколько фокусов делят мощь.</p>
+      <h3>Что делает заклинание</h3>
+      <p>Одно действие задаёт форму: ⚔ Удар, ⛨ Щит, ✚ Исцеление, ♞ Призыв. Без действия — чары (только эффект стихии). Сущности сплавляются в одну стихию. <b>Два разных действия или три стихии</b> в узоре — он нестабилен и взорвётся при замыкании, снеся плетения вокруг. Так ломают чужие узоры.</p>
+      <p>Мощь зависит от размера узора: 1→1, 2→2, 3→4, 4→6, 5→8, дальше +1. Узор из одного плетения не накладывает статусов.</p>
+      <h3>Стихии</h3>
+      <table>${singles}</table>
+      <h3>Сплавы двух стихий</h3>
+      <table>${combos}</table>
+      <h3>Мана и дальность</h3>
+      <p>Ближние 3 ряда — без доплаты, средние 2 ряда — +1 маны, зона противника — +2. Строить у себя дёшево, лезть к противнику дорого. Мана не восстанавливается.</p>
       <h3>Конец</h3>
-      <p>Победа — здоровье противника 0 или ледяная статуя. Ничья — поле заполнено, мана и плетения у обоих иссякли или два паса подряд.</p>
+      <p>Победа — здоровье противника 0 или ледяная статуя. Ничья — поле заполнено, мана и плетения иссякли у обоих, два паса подряд.</p>
       <h3>Управление</h3>
-      <p>Клик по плетению в руке — выбрать, повторный клик / R / правый клик — повернуть. 1–5 — выбор карты, Esc — отмена. На тач-экране: касание клетки — предпросмотр, второе касание — сплести.</p>
+      <p>Клик по плетению в руке — выбрать, повторный клик / R / правый клик — повернуть. Фокус сразу смотрит на противника. 1–5 — выбор карты, Esc — отмена. Наведите на плетение на поле, чтобы увидеть узор, траекторию и итог. На тач-экране: касание — предпросмотр, второе касание — сплести.</p>
     </div>`, [['Понятно', 'primary', null]]);
   }
 
-  function esc(t) { return String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
-
-  // ---------- Кнопки игры ----------
+  // ---------- Кнопки ----------
   function initGameControls() {
     $('#btn-rotate').onclick = rotate;
     $('#btn-discard').onclick = () => {
@@ -522,22 +614,22 @@
       E.applyMove(ui.state, { type: 'pass' });
       ui.sel = null; afterMove();
     };
-    $('#btn-menu').onclick = () => {
-      overlay('<h2>Меню</h2><p>Выйти из дуэли? Прогресс будет потерян.</p>', [
-        ['Выйти', 'primary', () => { clearTimeout(ui.aiTimer); show('screen-menu'); }], ['Продолжить', 'ghost', null]]);
-    };
+    $('#btn-menu').onclick = () => overlay('<h2>Меню</h2><p>Выйти из дуэли? Текущая партия будет потеряна.</p>', [
+      ['Выйти', 'primary', () => { clearTimeout(ui.aiTimer); show('screen-menu'); }], ['Продолжить', 'ghost', null]]);
     $('#btn-help').onclick = showRules;
     document.addEventListener('keydown', (e) => {
       if (!$('#screen-game').classList.contains('active') || !$('#overlay').classList.contains('hidden')) return;
       if (e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') rotate();
-      else if (e.key === 'Escape') { ui.sel = null; renderHand(); renderBoard(); renderInfo(); }
+      else if (e.key === 'Escape') { ui.sel = null; renderHand(); renderHover(); }
       else if (/^[1-5]$/.test(e.key) && humanCanAct()) {
         const i = +e.key - 1;
-        if (i < ui.state.players[ui.state.current].hand.length) { ui.sel = i; ui.rot = 0; renderHand(); renderBoard(); renderInfo(); }
+        const hand = ui.state.players[ui.state.current].hand;
+        if (i < hand.length) { ui.sel = i; ui.rot = defaultRotation(CARD_BY_ID[hand[i]]); renderHand(); renderHover(); }
       }
     });
   }
 
   initMenu();
   initGameControls();
+  window.DOM_UI = { ui, renderAll }; // для отладки и автотестов интерфейса
 })();
