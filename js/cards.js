@@ -16,6 +16,10 @@
     wetDuration: 3,
     chillDuration: 3,
     burnDuration: 2,
+    magmaBurnDuration: 3,
+    delayRounds: 2,       // Отсрочка: через сколько раундов сработает
+    delayPowerMul: 1.5,   // и во сколько раз сильнее
+    pastRounds: 2,        // Откат: на сколько раундов назад
     mireDuration: 3,
     blindDuration: 2,
     // Узор меньше этого размера не накладывает статусов
@@ -31,39 +35,45 @@
 
   const COMPONENTS = {
     // Действия — форма заклинания
-    strike: { kind: 'action', name: 'Удар', glyph: '⚔' },
-    ward:   { kind: 'action', name: 'Щит', glyph: '⛨' },
-    heal:   { kind: 'action', name: 'Исцеление', glyph: '✚' },
-    summon: { kind: 'action', name: 'Призыв', glyph: '♞' },
+    strike: { kind: 'action', name: 'Удар', glyph: '⚔', desc: 'урон = мощь' },
+    ward:   { kind: 'action', name: 'Щит', glyph: '⛨', desc: 'щит = мощь' },
+    heal:   { kind: 'action', name: 'Исцеление', glyph: '✚', desc: 'лечит на мощь, снимает статусы' },
+    summon: { kind: 'action', name: 'Призыв', glyph: '♞', desc: 'существо, принимающее удары' },
     // Сущности — стихия
-    fire:   { kind: 'essence', name: 'Огонь', glyph: '🔥' },
-    water:  { kind: 'essence', name: 'Вода', glyph: '💧' },
-    ice:    { kind: 'essence', name: 'Лёд', glyph: '❄' },
-    storm:  { kind: 'essence', name: 'Молния', glyph: '⚡' },
-    earth:  { kind: 'essence', name: 'Земля', glyph: '⛰' },
-    // Фокус — направление (только на концевых плетениях: заклинание вылетает в сторону, противоположную связи)
-    focus:  { kind: 'focus', name: 'Фокус', glyph: '➤' },
+    fire:   { kind: 'essence', name: 'Огонь', glyph: '🔥', desc: '+2 урона, горение' },
+    water:  { kind: 'essence', name: 'Вода', glyph: '💧', desc: 'мокрый' },
+    ice:    { kind: 'essence', name: 'Лёд', glyph: '❄', desc: '+2 урона, ступень холода' },
+    storm:  { kind: 'essence', name: 'Молния', glyph: '⚡', desc: '+2 урона, ×2 по мокрому' },
+    earth:  { kind: 'essence', name: 'Земля', glyph: '⛰', desc: '+2 урона, сквозь щит' },
+    // Пространство — куда летит (только на концевых плетениях)
+    focus:  { kind: 'space', name: 'Фокус', glyph: '➤', desc: 'один луч по стрелке' },
+    fan:    { kind: 'space', name: 'Веер', glyph: '⋔', desc: 'три луча: по стрелке и две диагонали' },
+    nova:   { kind: 'space', name: 'Звезда', glyph: '✳', desc: 'лучи во все четыре стороны' },
+    seek:   { kind: 'space', name: 'Гончая', glyph: '◎', desc: 'луч в противника того, кто замкнул узор' },
+    // Время — когда сработает
+    delay:  { kind: 'time', name: 'Отсрочка', glyph: '⏳', desc: 'сработает через 2 раунда, мощь ×1.5' },
+    past:   { kind: 'time', name: 'Откат', glyph: '⟲', desc: 'цель сначала возвращается в состояние 2 раунда назад' },
   };
 
-  // Стихии: одна сущность или сплав двух разных. Ключ — id сущностей по алфавиту через «+».
-  // dmg: базовый урон удара как функция мощи p. Остальные поля — эффекты попадания.
+  const KIND_NAMES = { action: 'Действие', essence: 'Сущность', space: 'Пространство', time: 'Время' };
+
   const ELEMENTS = {
     pure:          { name: 'Чистая магия',  desc: 'урон = мощь' },
     fire:          { name: 'Огонь',          desc: '+2 урона, горение; мокрого не жжёт (пар), растапливает лёд' },
     water:         { name: 'Вода',           desc: 'мокрый, тушит горение' },
-    ice:           { name: 'Лёд',            desc: 'лестница холода: озноб → заморожен → ледяная статуя; мокрого сразу замораживает' },
-    storm:         { name: 'Молния',         desc: '+1 урона; по мокрому ×2 и оглушение' },
-    earth:         { name: 'Земля',          desc: '+1 урона, пробивает щит' },
+    ice:           { name: 'Лёд',            desc: '+2 урона, лестница холода: озноб → заморожен → ледяная статуя; мокрого сразу замораживает' },
+    storm:         { name: 'Молния',         desc: '+2 урона; по мокрому ×2 и оглушение' },
+    earth:         { name: 'Земля',          desc: '+2 урона, пробивает щит' },
     'fire+water':  { name: 'Пар',            desc: 'ослепление: следующее плетение цели дороже на 2' },
-    'earth+fire':  { name: 'Магма',          desc: '+2 урона, горение, сжигает плетения на траектории' },
+    'earth+fire':  { name: 'Магма',          desc: '+2 урона, долгое горение (3 хода)' },
     'fire+ice':    { name: 'Термошок',       desc: 'урон ×1.5, раскалывает щит' },
     'fire+storm':  { name: 'Плазма',         desc: '+3 урона, пробивает щит' },
-    'ice+water':   { name: 'Оковы',          desc: 'половина урона, сразу замораживает (замороженного — в статую)' },
+    'ice+water':   { name: 'Оковы',          desc: '−1 урона, сразу замораживает (замороженного — в статую)' },
     'storm+water': { name: 'Гроза',          desc: '+1 урона, оглушение, мокрый' },
     'earth+water': { name: 'Трясина',        desc: 'половина урона, вязкость: плетения цели дороже на 1' },
     'ice+storm':   { name: 'Град',           desc: '+1 урона, раскалывает щит, озноб' },
     'earth+ice':   { name: 'Лавина',         desc: '+2 урона, озноб' },
-    'earth+storm': { name: 'Землетрясение',  desc: 'половина урона, рушит плетения в полосе шириной 3 вдоль траектории' },
+    'earth+storm': { name: 'Землетрясение',  desc: 'половина урона, рушит плетения в полосе шириной 3 вдоль траектории (клетки освобождаются)' },
   };
 
   const ESSENCE_IDS = ['earth', 'fire', 'ice', 'storm', 'water'];
@@ -73,8 +83,11 @@
   }
 
   const CARDS = [
-    // Фокусы
+    // Пространство (фокусы)
     c('f_plain',  'Фокус',             'END', ['focus'], 1),
+    c('f_fan',    'Веер',              'END', ['fan'], 2),
+    c('f_nova',   'Звезда',            'END', ['nova'], 2),
+    c('f_seek',   'Гончая',            'END', ['seek'], 2),
     c('f_fire',   'Огненное жало',     'END', ['focus', 'fire'], 2),
     c('f_water',  'Струя',             'END', ['focus', 'water'], 2),
     c('f_ice',    'Ледяное копьё',     'END', ['focus', 'ice'], 2),
@@ -86,6 +99,8 @@
     c('a_strike_l', 'Удар',             'LINE',   ['strike'], 1),
     c('a_strike_c', 'Изогнутый удар',   'CORNER', ['strike'], 1),
     c('a_strike_t', 'Разящий узел',     'TEE',    ['strike'], 2),
+    c('a_strike_x', 'Крест ударов',     'CROSS',  ['strike'], 2),
+    c('a_ward_e',   'Заслон',           'END',    ['ward'], 1),
     c('a_ward_l',   'Щит',              'LINE',   ['ward'], 1),
     c('a_ward_c',   'Изгиб щита',       'CORNER', ['ward'], 1),
     c('a_heal_l',   'Исцеление',        'LINE',   ['heal'], 1),
@@ -99,10 +114,16 @@
     c('e_water_c', 'Волна',         'CORNER', ['water'], 1),
     c('e_ice_l',   'Иней',          'LINE',   ['ice'], 1),
     c('e_ice_c',   'Ледяной излом', 'CORNER', ['ice'], 1),
+    c('e_ice_e',   'Сосулька',      'END',    ['ice'], 1),
     c('e_storm_l', 'Разряд',        'LINE',   ['storm'], 1),
     c('e_storm_c', 'Зигзаг',        'CORNER', ['storm'], 1),
     c('e_earth_l', 'Камень',        'LINE',   ['earth'], 1),
     c('e_earth_c', 'Уступ',         'CORNER', ['earth'], 1),
+    c('e_earth_e', 'Валун',         'END',    ['earth'], 1),
+    // Время
+    c('t_delay_l', 'Песочные часы',   'LINE',   ['delay'], 1),
+    c('t_delay_c', 'Медленный изгиб', 'CORNER', ['delay'], 1),
+    c('t_past_c',  'Петля времени',   'CORNER', ['past'], 2),
     // Связующие — без компонентов, только растят узор (и его мощь)
     c('n_end',    'Узелок',       'END',    [], 1),
     c('n_line',   'Нить',         'LINE',   [], 1),
@@ -115,6 +136,12 @@
     c('x_shock',      'Шоковый узел',  'CORNER', ['strike', 'storm'], 2),
     c('x_stoneskin',  'Каменная кожа', 'LINE',   ['ward', 'earth'], 2),
     c('x_spring',     'Родник',        'LINE',   ['heal', 'water'], 2),
+    c('x_earthfist',  'Каменный кулак','CORNER', ['strike', 'earth'], 2),
+    c('x_icewater',   'Талая вода',    'LINE',   ['ice', 'water'], 2),
+    c('x_glacier',    'Глетчер',       'CORNER', ['earth', 'ice'], 2),
+    c('x_golem',      'Зов голема',    'TEE',    ['summon', 'earth'], 2),
+    c('x_iceguard',   'Зов стража',    'CORNER', ['summon', 'ice'], 2),
+    c('x_delaystrike','Отложенный удар','LINE',  ['strike', 'delay'], 2),
   ];
 
   const CARD_BY_ID = Object.fromEntries(CARDS.map((x) => [x.id, x]));
@@ -128,23 +155,27 @@
   const PRESET_DECKS = {
     pyro: {
       name: 'Пиромант', desc: 'Огонь и Магма',
-      cards: deck({ f_plain: 4, f_fire: 2, a_strike_l: 2, a_strike_c: 2, a_strike_t: 1, x_firestrike: 3, e_fire_l: 2, e_fire_c: 1, e_earth_l: 2, e_earth_c: 1, n_line: 1, n_corner: 1, n_end: 2 }),
+      cards: deck({ f_plain: 4, f_fire: 2, a_strike_l: 2, a_strike_c: 2, a_strike_t: 1, x_firestrike: 2, e_fire_l: 2, e_fire_c: 1, e_earth_l: 2, e_earth_c: 1, n_line: 1, n_corner: 2, n_end: 2 }),
     },
     storm: {
       name: 'Буревестник', desc: 'Вода, Молния и Гроза',
       cards: deck({ f_plain: 4, f_storm: 2, a_strike_l: 2, a_strike_c: 2, x_shock: 3, e_water_l: 2, e_water_c: 2, e_storm_l: 1, e_storm_c: 1, n_line: 2, n_corner: 1, n_end: 2 }),
     },
     cryo: {
-      name: 'Криомант', desc: 'Оковы и ледяная статуя',
-      cards: deck({ f_plain: 4, f_ice: 3, e_ice_l: 2, e_ice_c: 2, e_water_l: 2, e_water_c: 2, x_frostbite: 3, a_strike_l: 1, a_strike_e: 1, n_line: 1, n_corner: 1, n_end: 2 }),
+      name: 'Криомант', desc: 'Оковы, ледяной страж и ледяная статуя',
+      cards: deck({ f_plain: 4, f_ice: 1, x_icewater: 2, x_frostbite: 4, e_ice_l: 2, e_water_l: 2, a_strike_l: 2, a_strike_c: 1, x_iceguard: 1, e_ice_e: 1, n_line: 1, n_corner: 1, n_end: 2 }),
     },
     keeper: {
-      name: 'Хранитель', desc: 'Щиты, лечение, голем и Лавина',
-      cards: deck({ f_plain: 4, f_earth: 3, x_stoneskin: 2, a_summon_c: 2, a_heal_c: 1, x_spring: 1, a_strike_l: 2, a_strike_c: 3, e_earth_l: 2, a_strike_e: 1, n_line: 1, n_end: 2 }),
+      name: 'Хранитель', desc: 'Каменный кулак, голем и Лавина',
+      cards: deck({ f_plain: 4, f_earth: 2, x_earthfist: 4, x_stoneskin: 1, a_strike_t: 1, x_golem: 2, a_strike_l: 2, a_strike_c: 2, x_glacier: 2, e_earth_e: 1, n_line: 1, n_end: 2 }),
+    },
+    chrono: {
+      name: 'Хрономант', desc: 'Отсрочка, откат и Гончая',
+      cards: deck({ f_plain: 3, f_seek: 2, f_fan: 1, x_delaystrike: 3, t_delay_l: 2, t_past_c: 2, a_strike_l: 2, a_strike_c: 2, e_storm_l: 2, e_water_l: 1, n_line: 1, n_corner: 1, n_end: 2 }),
     },
   };
 
-  const api = { RULES, SHAPES, COMPONENTS, ELEMENTS, ESSENCE_IDS, CARDS, CARD_BY_ID, PRESET_DECKS, DIR: { N, E, S, W } };
+  const api = { RULES, SHAPES, COMPONENTS, KIND_NAMES, ELEMENTS, ESSENCE_IDS, CARDS, CARD_BY_ID, PRESET_DECKS, DIR: { N, E, S, W } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DOM_DATA = api;
 })(typeof self !== 'undefined' ? self : this);

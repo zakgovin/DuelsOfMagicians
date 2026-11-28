@@ -86,11 +86,11 @@ test('сплав Огонь + Земля = Магма: урон и сожжён�
   place(s2, 'f_plain', 5, 7, rotE); // связь вправо → стреляет влево, мимо
   const last = s2.log.filter((l) => l.kind === 'spell').pop().text;
   assert(/Магма/.test(last), last);
-  assert(/улетает за край/.test(last), last);
+  assert(/мимо/.test(last), last);
   assert.strictEqual(hp(s2, 1), MAX);
 });
 
-test('Магма вверх сжигает плетения на своём пути и бьёт мага', () => {
+test('Магма вверх гасит плетения на своём пути и бьёт мага (долгое горение)', () => {
   const s = game();
   place(s, 'e_earth_l', 4, 1, 0);       // посторонний узор на пути (N+S)
   pass(s);
@@ -101,7 +101,7 @@ test('Магма вверх сжигает плетения на своём пу
   place(s, 'f_plain', 4, 6, UP);        // узор 3: удар, огонь, земля, фокус вверх
   // мощь 4 + 2 = 6 урона, и горение тикает в начале хода верхнего
   assert.strictEqual(hp(s, 1), MAX - 7);
-  assert.strictEqual(E.cell(s, 4, 1), null, 'плетение на пути сожжено');
+  assert(E.cell(s, 4, 1).burnt, 'плетение на пути погашено (стало неактивным)');
   assert(s.players[1].statuses.burn, 'горение');
 });
 
@@ -147,8 +147,8 @@ test('молния по мокрому — удвоение и оглушени�
   place(u, 'f_plain', 2, 7, UP);   // сверху, стреляет вверх
   pass(u);
   place(u, 'f_plain', 1, 8, rotE); // слева замыкает связь W, стреляет влево (второй луч мимо)
-  // узор 3 → мощь 4, два фокуса → по 2; молния +1 = 3, по мокрому ×2 = 6
-  assert.strictEqual(hp(u, 1), MAX - 6);
+  // узор 3 → мощь 4, два фокуса → по 2 (вверх попал один луч); молния +2 = 4, по мокрому ×2 = 8
+  assert.strictEqual(hp(u, 1), MAX - 8);
   assert(u.players[1].statuses.stun || u.current === 0);
 });
 
@@ -201,6 +201,136 @@ test('режим очистки освобождает ячейки', () => {
   pass(s);
   place(s, 'f_plain', 5, 7, UP);
   assert.strictEqual(E.cell(s, 5, 8), null);
+});
+
+test('луч гасит любые плетения на пути, в том числе свои недостроенные', () => {
+  const s = game();
+  place(s, 'n_line', 5, 3, 0);      // своё плетение на пути
+  pass(s);
+  place(s, 'a_strike_l', 5, 8, 0);
+  pass(s);
+  place(s, 'f_plain', 5, 7, UP);
+  assert(E.cell(s, 5, 3).burnt);
+  assert.strictEqual(hp(s, 1), MAX - 2);
+});
+
+test('цепная реакция: погашенное плетение замыкает чужой узор', () => {
+  // Свободный режим: связь, упёршаяся в погашенное плетение, закрывается.
+  const u = game({ matchMode: 'loose' });
+  place(u, 'a_strike_c', 9, 4, 0);   // угол N|E: связь E в (10,4), N в (9,3)
+  pass(u);
+  place(u, 'f_plain', 9, 3, UP);     // фокус вверх; узор открыт в (10,4)
+  pass(u);
+  place(u, 'n_cross', 10, 4, 0);     // перекрёсток: N(10,3) E(11,4) S(10,5) — открыт
+  pass(u);
+  // Нижний бьёт лучом вверх по столбцу 10: гасит перекрёсток → узор (9,4)-(9,3) замыкается
+  place(u, 'a_strike_l', 10, 8, 0);
+  pass(u);
+  place(u, 'f_plain', 10, 7, UP);
+  const spells = u.log.filter((l) => l.kind === 'spell').map((l) => l.text);
+  assert(spells.some((t) => /Цепная реакция/.test(t)), spells.join('\n'));
+});
+
+test('Веер: три луча — по стрелке и две диагонали', () => {
+  const s = game();
+  const r = E.analyze(s, [{ id: 1, cardId: 'f_fan', x: 6, y: 5, conns: E.rotateMask(1, UP), owner: 0 }, { id: 2, cardId: 'a_strike_l', x: 6, y: 6, conns: 5, owner: 0 }]);
+  assert.deepStrictEqual(r.beams.map((b) => b.dir.arrow).sort(), ['↑', '↖', '↗'].sort());
+  assert.strictEqual(r.beamPower, 1); // мощь 2 делится на 3 луча (минимум 1)
+});
+
+test('Звезда бьёт во все стороны: и верхнего, и нижнего', () => {
+  const s = game();
+  place(s, 'a_strike_l', 4, 8, 0);
+  pass(s);
+  place(s, 'e_fire_l', 4, 7, 0);
+  pass(s);
+  place(s, 'f_nova', 4, 6, UP);       // мощь 4 на 4 луча → по 1 (+2 огонь)
+  assert.strictEqual(hp(s, 1), MAX - 3 - 1); // верхний: 3 урона + горение тикнуло
+  assert.strictEqual(hp(s, 0), MAX - 3);
+});
+
+test('Гончая летит в противника того, кто замкнул', () => {
+  const a = game();
+  place(a, 'a_strike_l', 3, 8, 0);
+  pass(a);
+  place(a, 'f_seek', 3, 7, UP);       // замкнул нижний → луч вверх
+  assert.strictEqual(hp(a, 1), MAX - 2);
+  const b = game();
+  place(b, 'a_strike_l', 3, 8, 0);
+  // замыкает верхний → луч вниз, в нижнего (стоимость для верхнего далеко — даём ману)
+  place(b, 'f_seek', 3, 7, UP);
+  assert.strictEqual(hp(b, 0), MAX - 2);
+});
+
+test('Отсрочка: узор заряжается, срабатывает через 2 раунда с мощью ×1.5', () => {
+  const s = game();
+  place(s, 'x_delaystrike', 6, 8, 0); // удар + отсрочка
+  pass(s);
+  place(s, 'e_earth_l', 6, 7, 0);
+  pass(s);
+  place(s, 'f_plain', 6, 6, UP);      // узор 3, мощь 4 → 6, земля +2 = 8
+  assert.strictEqual(hp(s, 1), MAX);
+  assert(E.cell(s, 6, 8).charge);
+  const fireTurn = E.cell(s, 6, 8).charge.fireTurn;
+  while (s.turn < fireTurn || s.current !== 0) pass(s), s.passes = 0;
+  assert.strictEqual(hp(s, 1), MAX - 8);
+});
+
+test('Отсрочка развеивается, если луч погасил плетение заряженного узора', () => {
+  const s = game();
+  place(s, 'x_delaystrike', 6, 8, 0);
+  pass(s);
+  place(s, 'e_earth_l', 6, 7, 0);
+  pass(s);
+  place(s, 'f_plain', 6, 6, UP);
+  // верхний бьёт вниз по столбцу 6
+  place(s, 'a_strike_l', 6, 0, 0);
+  pass(s);
+  place(s, 'f_plain', 6, 1, DOWN);
+  assert(E.cell(s, 6, 6).burnt);
+  while (s.turn < 6) pass(s), s.passes = 0;
+  assert(s.log.some((l) => /развеяно/.test(l.text)));
+});
+
+test('Откат возвращает цель в состояние двух раундов назад', () => {
+  const s = game();
+  place(s, 't_past_c', 0, 6, 2);                // угол S|W: запад в край, юг — к роднику
+  assert.strictEqual(E.cell(s, 0, 6).conns, 12);
+  pass(s);
+  place(s, 'x_spring', 0, 7, 0);                // исцеление + вода
+  pass(s);
+  s.players[0].hp = 5;                          // только что получил урон; 2 раунда назад было 15
+  place(s, 'f_plain', 0, 8, DOWN);              // фокус вниз — сразу за нижний край, в нижнего мага
+  // без отката было бы 5 + 8 = 13; с откатом: 15, лечение упирается в максимум
+  assert.strictEqual(hp(s, 0), 15);
+});
+
+test('Лёд по скованному сразу после пропуска хода — статуя', () => {
+  const s = game();
+  place(s, 'e_ice_l', 11, 8, 0);
+  pass(s);
+  place(s, 'e_water_l', 11, 7, 0);
+  pass(s);
+  place(s, 'x_frostbite', 0, 8, 3);   // заготовка: угол N|W (запад в край), удар + лёд, открыт вверх
+  pass(s);
+  place(s, 'f_plain', 11, 6, UP);     // Оковы: верхний заморожен, пропускает ход
+  assert.strictEqual(s.current, 0);
+  place(s, 'f_plain', 0, 7, UP);      // сразу Лёд вверх — по скованному
+  assert(s.players[1].neutralized, 'ледяная статуя');
+  assert.strictEqual(s.winner, 0);
+});
+
+test('два разных Времени в одном узоре — нестабильно', () => {
+  const s = game();
+  const g = [{ id: 1, cardId: 'x_delaystrike', x: 0, y: 0, conns: 5, owner: 0 }, { id: 2, cardId: 't_past_c', x: 0, y: 1, conns: 3, owner: 0 }];
+  assert.strictEqual(E.analyze(s, g).kind, 'unstable');
+});
+
+test('Голем даёт хозяину +1 щита в начале хода', () => {
+  const s = game();
+  s.players[0].creature = { kind: 'earth', name: 'Голем', glyph: '', hp: 5, maxHp: 5, statuses: {} };
+  pass(s); s.passes = 0; pass(s);
+  assert.strictEqual(s.players[0].shield, 1);
 });
 
 // Детерминированный «случайный» игрок

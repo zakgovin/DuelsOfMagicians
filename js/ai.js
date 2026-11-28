@@ -39,14 +39,14 @@
     switch (r.element) {
       case 'fire': if (!s.wet) { if (withDamage) dmg += 2; if (riders) extra += 2.5; } break;
       case 'water': if (riders) extra += 2; break;
-      case 'ice': extra += cold(false); break;
-      case 'storm': if (withDamage) dmg += 1; if (s.wet) { dmg *= 2; if (riders) extra += 5; } break;
-      case 'earth': if (withDamage) dmg += 1; pierce = true; break;
+      case 'ice': if (withDamage) dmg += 2; extra += cold(false); break;
+      case 'storm': if (withDamage) dmg += 2; if (s.wet) { dmg *= 2; if (riders) extra += 5; } break;
+      case 'earth': if (withDamage) dmg += 2; pierce = true; break;
       case 'fire+water': if (riders) extra += 2.5; break;
       case 'earth+fire': if (withDamage) dmg += 2; if (riders) extra += 2.5; break;
       case 'fire+ice': dmg = Math.floor(dmg * 1.5); extra += m.shield * 0.6; break;
       case 'fire+storm': if (withDamage) dmg += 3; pierce = true; break;
-      case 'ice+water': dmg = Math.floor(dmg / 2); extra += cold(true); break;
+      case 'ice+water': dmg = Math.max(0, dmg - 1); extra += cold(true); break;
       case 'storm+water': if (withDamage) dmg += 1; if (riders) extra += 6; break;
       case 'earth+water': dmg = Math.floor(dmg / 2); if (riders) extra += 4; break;
       case 'ice+storm': if (withDamage) dmg += 1; extra += m.shield * 0.6 + cold(false); break;
@@ -63,12 +63,17 @@
   // Ценность узора для игрока me, если он сработает с такими лучами
   function recipeValue(state, r, me, beams) {
     let v = 0;
-    for (const beam of beams) {
-      if (beam.target == null) continue;
-      const t = beam.target;
+    for (const t of [0, 1]) {
+      const n = beams.filter((b) => b.target === t).length;
+      if (!n) continue;
       const m = state.players[t];
-      const p = r.beamPower;
+      const p = r.beamPower * n;
       const sign = t === me ? -1 : 1; // вред противнику — хорошо
+      if (r.past) {
+        // Откат: цель возвращается к прошлому здоровью и щиту
+        const snap = ENG.rewindSnapshot(state, t);
+        if (snap) v += -sign * ((snap.hp - m.hp) + 0.6 * (snap.shield - m.shield));
+      }
       if (r.action === 'strike') v += sign * harmEstimate(r, m, p, true);
       else if (!r.action) v += sign * harmEstimate(r, m, p, false);
       else if (r.action === 'ward') v -= sign * 0.6 * (p + 2 * r.essIds.length) * (r.essences.earth ? 2 : 1);
@@ -88,7 +93,7 @@
       const r = ENG.analyze(state, g);
       if (r.kind === 'unstable' || (!r.actionIds.length && !r.essIds.length)) continue;
       let val;
-      if (r.foci.length) val = recipeValue(state, r, me, r.beams);
+      if (r.beams.length) val = recipeValue(state, r, me, r.beams);
       else {
         // фокуса ещё нет: считаем, что владелец узора направит его в противника
         const own = [0, 0];
@@ -100,7 +105,16 @@
       let w = Math.pow(0.68, ends);
       // кто ходит следующим, тот первым может замкнуть выгодный себе узор
       if (ends === 1) w = val > 0 ? (toMove === me ? 0.85 : 0.6) : (toMove === me ? 0.6 : 0.85);
+      if (r.delay) w *= 0.8; // ещё ждать и могут развеять
       v += val * w;
+    }
+    // Заряженные (отсроченные) узоры: почти наверняка сработают
+    const byId = new Map(state.board.filter(Boolean).map((t) => [t.id, t]));
+    for (const p of state.pending) {
+      const g = p.ids.map((id) => byId.get(id));
+      if (g.some((t) => !t || t.burnt)) continue;
+      const r = ENG.analyze(state, g, p.who);
+      if (r.kind === 'spell') v += 0.85 * recipeValue(state, r, me, r.beams);
     }
     return v;
   }
@@ -125,6 +139,8 @@
       ENG.applyMove(s, mv);
       let score = evaluate(s, me);
       if (mv.type === 'pass') score -= 3;
+      // доплата за дальность — отдельный штраф: лезть к противнику оправдано только ощутимой выгодой
+      else if (mv.type === 'place') score -= 0.5 * ENG.zoneSurcharge(state, me, mv.y);
       score += (Math.random() - 0.5) * noise;
       if (score > bestScore) { bestScore = score; best = mv; }
     }

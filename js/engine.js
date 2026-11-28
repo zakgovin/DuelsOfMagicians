@@ -1,4 +1,4 @@
-// Duels of Magicians — игровой движок v0.2 (чистая логика, без DOM).
+// Duels of Magicians — игровой движок v0.3 (чистая логика, без DOM).
 // Игрок 0 — внизу поля, игрок 1 — вверху.
 (function (root) {
   'use strict';
@@ -20,9 +20,9 @@
     none:  { name: 'Фамильяр', glyph: '🦉', bonusHp: 0, ability: 'только защищает' },
     fire:  { name: 'Саламандра', glyph: '🦎', bonusHp: 0, ability: '1 урона противнику в начале хода хозяина' },
     water: { name: 'Ундина', glyph: '🧜', bonusHp: 0, ability: '+1 здоровья хозяину в начале хода' },
-    ice:   { name: 'Ледяной страж', glyph: '🧊', bonusHp: 3, ability: 'крепкий: +3 здоровья' },
+    ice:   { name: 'Ледяной страж', glyph: '🧊', bonusHp: 3, ability: '+3 здоровья; в начале хода хозяина накладывает Озноб на противника без холода' },
     storm: { name: 'Искровик', glyph: '✨', bonusHp: 0, ability: '1 урона противнику (2 — мокрому)' },
-    earth: { name: 'Голем', glyph: '🗿', bonusHp: 4, ability: 'очень крепкий: +4 здоровья' },
+    earth: { name: 'Голем', glyph: '🗿', bonusHp: 4, ability: '+4 здоровья; в начале хода хозяина +1 к щиту хозяина' },
   };
 
   const STATUS_NAMES = {
@@ -84,12 +84,15 @@
       lastCast: [],
       nextTileId: 1,
       quiet: false,
+      pending: [],   // отсроченные заклинания: { ids, who, fireTurn }
+      history: [],   // снимки магов на начало каждого хода (для Отката)
     };
     for (const p of state.players) {
       shuffle(state, p.deck);
       draw(p, RULES.handSize);
     }
     state.current = opts.first != null ? opts.first : (rand(state) < 0.5 ? 0 : 1);
+    state.history.push({ turn: 0, mages: snapshotMages(state) });
     log(state, `Дуэль начинается. Первым ходит ${state.players[state.current].name}.`, 'sys');
     startTurn(state);
     return state;
@@ -185,7 +188,27 @@
     return d ? DIR_BY_BIT[d.opp] : null;
   }
 
-  // Траектория луча: клетки от фокуса до края и кто окажется на выходе
+  const ARROWS = { '0,-1': '↑', '1,0': '→', '0,1': '↓', '-1,0': '←', '-1,-1': '↖', '1,-1': '↗', '1,1': '↘', '-1,1': '↙' };
+  const vec = (dx, dy) => ({ dx, dy, arrow: ARROWS[dx + ',' + dy] });
+  const UP = vec(0, -1), DOWN = vec(0, 1);
+
+  // Лучи одного плетения Пространства
+  function spaceBeams(comp, tile, closer) {
+    const d = focusDir(tile.conns);
+    switch (comp) {
+      case 'focus': return d ? [vec(d.dx, d.dy)] : [];
+      case 'fan': {
+        if (!d) return [];
+        // по стрелке и две диагонали вперёд
+        return [vec(d.dx, d.dy), vec(d.dx - d.dy, d.dy + d.dx), vec(d.dx + d.dy, d.dy - d.dx)];
+      }
+      case 'nova': return [vec(0, -1), vec(1, 0), vec(0, 1), vec(-1, 0)];
+      case 'seek': return [closer === 1 ? DOWN : UP];
+    }
+    return [];
+  }
+
+  // Траектория луча: клетки от плетения до края и кто окажется на выходе
   function tracePath(state, x, y, dir) {
     const cells = [];
     let cx = x + dir.dx, cy = y + dir.dy;
@@ -197,25 +220,27 @@
 
   // ---------- Разбор узора ----------
   // Возвращает «рецепт» заклинания. Ничего не меняет.
-  function analyze(state, group) {
-    const actions = {}, essences = {};
-    const foci = [];
+  // closer — кто замыкает узор (важно только для Гончей); по умолчанию — тот, чей ход.
+  function analyze(state, group, closer) {
+    if (closer == null) closer = state.current;
+    const actions = {}, essences = {}, times = {};
+    const sources = [];
     for (const t of group) {
       for (const cid of CARD_BY_ID[t.cardId].comps) {
         const k = COMPONENTS[cid].kind;
         if (k === 'action') actions[cid] = (actions[cid] || 0) + 1;
         else if (k === 'essence') essences[cid] = (essences[cid] || 0) + 1;
-        else if (k === 'focus') {
-          const dir = focusDir(t.conns);
-          if (dir) foci.push({ x: t.x, y: t.y, dir });
-        }
+        else if (k === 'time') times[cid] = (times[cid] || 0) + 1;
+        else if (k === 'space') for (const dir of spaceBeams(cid, t, closer)) sources.push({ x: t.x, y: t.y, dir, comp: cid });
       }
     }
     const S = group.length;
     const P = RULES.power(S);
     const actionIds = Object.keys(actions);
     const essIds = Object.keys(essences).sort();
-    const r = { S, P, actions, essences, actionIds, essIds, foci, cells: group.map((t) => [t.x, t.y]) };
+    const timeIds = Object.keys(times);
+    const spaceIds = [...new Set(sources.map((b) => b.comp))];
+    const r = { S, P, actions, essences, times, actionIds, essIds, timeIds, spaceIds, cells: group.map((t) => [t.x, t.y]), closer };
 
     if (actionIds.length > 1) {
       r.kind = 'unstable';
@@ -223,17 +248,23 @@
     } else if (essIds.length > 2) {
       r.kind = 'unstable';
       r.reason = 'слишком много стихий: ' + essIds.map((e) => COMPONENTS[e].name).join(', ');
+    } else if (timeIds.length > 1) {
+      r.kind = 'unstable';
+      r.reason = 'конфликт времени: ' + timeIds.map((e) => COMPONENTS[e].name).join(' и ');
     } else if (!actionIds.length && !essIds.length) {
       r.kind = 'fizzle'; r.reason = 'нет ни действия, ни стихии';
-    } else if (!foci.length) {
-      r.kind = 'fizzle'; r.reason = 'нет фокуса — заклинанию некуда лететь';
+    } else if (!sources.length) {
+      r.kind = 'fizzle'; r.reason = 'нет Пространства (фокуса) — заклинанию некуда лететь';
     } else {
       r.kind = 'spell';
     }
     r.action = actionIds[0] || null;
     r.element = essIds.length ? essIds.join('+') : 'pure';
-    r.beamPower = Math.max(1, Math.floor(P / Math.max(1, foci.length)));
-    r.beams = foci.map((f) => Object.assign({ from: [f.x, f.y], dir: f.dir }, tracePath(state, f.x, f.y, f.dir)));
+    r.delay = !!times.delay;
+    r.past = !!times.past;
+    r.effP = r.delay ? Math.ceil(P * RULES.delayPowerMul) : P;
+    r.beamPower = Math.max(1, Math.floor(r.effP / Math.max(1, sources.length)));
+    r.beams = sources.map((f) => Object.assign({ from: [f.x, f.y], dir: f.dir, comp: f.comp }, tracePath(state, f.x, f.y, f.dir)));
     r.name = spellName(r);
     return r;
   }
@@ -241,6 +272,11 @@
   function spellName(r) {
     if (r.kind === 'unstable') return 'Нестабильный узор';
     if (r.kind === 'fizzle') return 'Рассеивание';
+    const base = baseSpellName(r);
+    return (r.delay ? 'Отложенный ' : '') + base + (r.past ? ' с откатом' : '');
+  }
+
+  function baseSpellName(r) {
     const el = ELEMENTS[r.element].name;
     const pure = r.element === 'pure';
     switch (r.action) {
@@ -296,7 +332,7 @@
     const s = b.statuses;
     if (s.frozen) { makeStatue(state, mi, b, out); return; }
     if (strong || s.chill || s.wet) {
-      delete s.chill; delete s.wet; s.frozen = 1;
+      delete s.chill; delete s.wet; s.frozen = 2; // 2 — пропустит ход, 1 — ещё скован до своего следующего хода
       out.push(b === state.players[mi] ? 'заморожен' : `${b.name} заморожен`);
     } else { addStatus(b, 'chill', RULES.chillDuration); out.push('озноб'); }
   }
@@ -321,23 +357,24 @@
         if (riders) { addStatus(b, 'wet', RULES.wetDuration); tag('мокрый'); }
         break;
       case 'ice':
+        dmg += 2;
         if (riders) applyCold(state, mi, b, false, out);
         break;
       case 'storm':
-        dmg += 1;
+        dmg += 2;
         if (s.wet) { dmg *= 2; tag('разряд по мокрому ×2'); if (riders) { addStatus(b, 'stun', 1); tag('оглушён'); } }
         break;
-      case 'earth': dmg += 1; pierce = true; break;
+      case 'earth': dmg += 2; pierce = true; break;
       case 'fire+water':
         if (riders) { addStatus(m, 'blind', RULES.blindDuration); out.push('ослеплён'); }
         break;
       case 'earth+fire':
-        dmg += 2; if (riders) { addStatus(b, 'burn', RULES.burnDuration); tag('горение'); }
+        dmg += 2; if (riders) { addStatus(b, 'burn', RULES.magmaBurnDuration); tag('долгое горение'); }
         break;
       case 'fire+ice': dmg = Math.floor(dmg * 1.5); breakShield = true; break;
       case 'fire+storm': dmg += 3; pierce = true; break;
       case 'ice+water':
-        dmg = Math.floor(dmg / 2);
+        dmg = Math.max(0, dmg - 1);
         if (riders) applyCold(state, mi, b, true, out);
         break;
       case 'storm+water':
@@ -391,19 +428,31 @@
   }
 
   // Эффекты на траектории (Магма, Землетрясение). Возвращает число уничтоженных плетений.
+  // Погасить плетение: оно выгорает и становится неактивным (в режиме очистки — исчезает)
+  function extinguish(state, t) {
+    if (state.options.burnMode === 'clear') state.board[idx(state, t.x, t.y)] = null;
+    else { t.burnt = true; t.charge = null; }
+  }
+
+  // Луч гасит все чужие для узора плетения на своём пути; Землетрясение рушит полосу шириной 3.
+  // Возвращает { burnt, wrecked, touched: [[x,y]...] }
   function applyPathEffects(state, r, beam, own) {
-    let cells = [];
-    if (r.element === 'earth+fire') cells = beam.cells;
-    else if (r.element === 'earth+storm') {
-      const side = beam.dir.dx === 0 ? [[-1, 0], [1, 0]] : [[0, -1], [0, 1]];
-      for (const [x, y] of beam.cells) { cells.push([x, y]); for (const [dx, dy] of side) cells.push([x + dx, y + dy]); }
-    } else return 0;
-    let k = 0;
-    for (const [x, y] of cells) {
-      const t = cell(state, x, y);
-      if (t && !own.has(t.id)) { state.board[idx(state, x, y)] = null; k++; }
+    const res = { burnt: 0, wrecked: 0, touched: [] };
+    if (r.element === 'earth+storm') {
+      const side = [[-beam.dir.dy, beam.dir.dx], [beam.dir.dy, -beam.dir.dx]];
+      for (const [x, y] of beam.cells) for (const [dx, dy] of [[0, 0]].concat(side)) {
+        const t = cell(state, x + dx, y + dy);
+        if (t && !own.has(t.id)) { state.board[idx(state, t.x, t.y)] = null; res.wrecked++; res.touched.push([t.x, t.y]); }
+      }
     }
-    return k;
+    // Луч гасит не больше плетений, чем его мощь, начиная с ближних к источнику
+    let budget = r.beamPower;
+    for (const [x, y] of beam.cells) {
+      if (budget <= 0) break;
+      const t = cell(state, x, y);
+      if (t && !t.burnt && !own.has(t.id)) { extinguish(state, t); res.burnt++; budget--; res.touched.push([x, y]); }
+    }
+    return res;
   }
 
   function explode(state, group) {
@@ -417,57 +466,125 @@
     return k;
   }
 
-  // Применить узор. Возвращает итог: { r, lines: [{target, text}] , summary }
-  function cast(state, group, closer) {
-    const r = analyze(state, group);
+  // Откат: состояние мага mi на начало раунда (текущий − pastRounds)
+  function rewindSnapshot(state, mi) {
+    const want = state.turn - RULES.pastRounds;
+    let snap = state.history[0];
+    for (const h of state.history) if (h.turn <= want) snap = h;
+    return snap ? snap.mages[mi] : null;
+  }
+  function applyRewind(state, mi, out) {
+    const snap = rewindSnapshot(state, mi);
+    const m = state.players[mi];
+    if (!snap || m.neutralized) return;
+    const dh = snap.hp - m.hp, ds = snap.shield - m.shield;
+    m.hp = snap.hp; m.shield = snap.shield; m.statuses = JSON.parse(JSON.stringify(snap.statuses));
+    const bits = [];
+    if (dh) bits.push(`здоровье ${dh > 0 ? '+' : ''}${dh}`);
+    if (ds) bits.push(`щит ${ds > 0 ? '+' : ''}${ds}`);
+    out.push(`откат времени${bits.length ? ' (' + bits.join(', ') + ')' : ''}`);
+  }
+
+  function snapshotMages(state) {
+    return state.players.map((m) => ({ hp: m.hp, shield: m.shield, statuses: JSON.parse(JSON.stringify(m.statuses)) }));
+  }
+
+  // Применить узор. opts: { fireNow — игнорировать Отсрочку, forecast — без лога, depth — глубина цепной реакции }
+  function cast(state, group, closer, opts) {
+    opts = opts || {};
+    const r = analyze(state, group, closer);
     const res = { r, parts: [] };
     const own = new Set(group.map((t) => t.id));
+    const quietLog = opts.forecast;
+    const touched = [];
+
+    if (r.kind === 'spell' && r.delay && !opts.fireNow) {
+      const fireTurn = state.turn + RULES.delayRounds;
+      for (const t of group) t.charge = { fireTurn, who: closer };
+      state.pending.push({ ids: group.map((t) => t.id), who: closer, fireTurn });
+      res.parts.push(`заряжен: сработает в начале раунда ${fireTurn} (через ${RULES.delayRounds}), мощь ${r.effP}`);
+      res.charged = true;
+      res.summary = `«${r.name}» (узор ${r.S}) ${res.parts[0]}`;
+      if (!quietLog) {
+        log(state, `⏳ ${state.players[closer].name} замыкает ${res.summary}`, 'spell');
+        state.lastCast.push({ cells: r.cells, beams: [], name: r.name });
+      }
+      return res;
+    }
+
     if (r.kind === 'unstable') {
       const k = explode(state, group);
-      res.parts.push(`${r.reason} — узор взрывается${k ? `, задето плетений: ${k}` : ''}`);
+      res.parts.push(`${r.reason} — узор взрывается${k ? `, снесено плетений вокруг: ${k}` : ''}`);
     } else if (r.kind === 'fizzle') {
       res.parts.push(r.reason);
     } else {
+      // 1) траектории: лучи гасят плетения
+      let burnt = 0, wrecked = 0;
       for (const beam of r.beams) {
-        const out = [];
-        const destroyed = applyPathEffects(state, r, beam, own);
-        if (beam.target == null) out.push('улетает за край поля');
-        else {
-          const mi = beam.target;
-          if (!state.players[mi].neutralized) {
-            if (r.action === 'strike') applyHit(state, r, mi, r.beamPower, true, out);
-            else if (r.action === 'ward') applyWard(state, r, mi, r.beamPower, out);
-            else if (r.action === 'heal') applyHeal(state, r, mi, r.beamPower, out);
-            else if (r.action === 'summon') applySummon(state, r, mi, r.beamPower, out);
-            else applyHit(state, r, mi, r.beamPower, false, out);
-          }
-        }
-        if (destroyed) out.push(`разрушено плетений на пути: ${destroyed}`);
-        const tname = beam.target == null ? '' : ` → ${state.players[beam.target].name}`;
-        res.parts.push(`${beam.dir.arrow}${tname}: ${out.join(', ') || 'без эффекта'}`);
+        const pe = applyPathEffects(state, r, beam, own);
+        touched.push(...pe.touched);
+        burnt += pe.burnt; wrecked += pe.wrecked;
       }
+      // 2) цели: маг, в которого попало несколько лучей, получает эффект один раз с суммарной мощью
+      for (const mi of [1, 0]) {
+        const hits = r.beams.filter((b) => b.target === mi);
+        if (!hits.length) continue;
+        const out = [];
+        const p = r.beamPower * hits.length;
+        if (!state.players[mi].neutralized) {
+          if (r.past) applyRewind(state, mi, out);
+          if (r.action === 'strike') applyHit(state, r, mi, p, true, out);
+          else if (r.action === 'ward') applyWard(state, r, mi, p, out);
+          else if (r.action === 'heal') applyHeal(state, r, mi, p, out);
+          else if (r.action === 'summon') applySummon(state, r, mi, p, out);
+          else applyHit(state, r, mi, p, false, out);
+        }
+        res.parts.push(`${hits.map((b) => b.dir.arrow).join('')} → ${state.players[mi].name}: ${out.join(', ') || 'без эффекта'}`);
+      }
+      const miss = r.beams.filter((b) => b.target == null);
+      if (miss.length) res.parts.push(`${miss.map((b) => b.dir.arrow).join('')}: мимо, за край поля`);
+      if (burnt) res.parts.push(`погашено плетений на пути: ${burnt}`);
+      if (wrecked) res.parts.push(`разрушено землетрясением: ${wrecked}`);
     }
-    // Выгорание (кроме взорвавшихся — их уже нет)
+    // Выгорание самого узора (кроме взорвавшихся — их уже нет)
     for (const t of group) {
       if (state.board[idx(state, t.x, t.y)] !== t) continue;
-      if (state.options.burnMode === 'clear') state.board[idx(state, t.x, t.y)] = null;
-      else t.burnt = true;
+      t.charge = null;
+      extinguish(state, t);
+      touched.push([t.x, t.y]);
     }
-    res.summary = `«${r.name}» (узор ${r.S}, мощь ${r.P}) ${res.parts.join('; ')}`;
-    if (closer != null) {
-      log(state, `✦ ${state.players[closer].name} замыкает ${res.summary}`, 'spell');
+    const powerTxt = r.effP !== r.P ? `мощь ${r.effP}` : `мощь ${r.P}`;
+    res.summary = `«${r.name}» (узор ${r.S}, ${powerTxt}) ${res.parts.join('; ')}`;
+    if (!quietLog) {
+      const pre = opts.depth ? '↯ Цепная реакция: ' : (opts.fireNow ? '⏳ Срабатывает отсроченное ' : `✦ ${state.players[closer].name} замыкает `);
+      log(state, pre + res.summary, 'spell');
       state.lastCast.push({ cells: r.cells, beams: r.beams.map((b) => b.cells), name: r.name });
+    }
+    // Цепная реакция: узоры, у которых погашенные плетения закрыли последние связи
+    if ((opts.depth || 0) < 4 && !state.players.some((m) => m.hp <= 0 || m.neutralized)) {
+      const seen = new Set();
+      for (const [x, y] of touched) for (const d of DIRS) {
+        const n = cell(state, x + d.dx, y + d.dy);
+        if (!n || n.burnt || n.charge || seen.has(n.id)) continue;
+        const g = groupOf(state, n);
+        g.forEach((t) => seen.add(t.id));
+        if (openEnds(state, g).length === 0) {
+          const sub = cast(state, g, closer, { forecast: opts.forecast, depth: (opts.depth || 0) + 1 });
+          res.parts.push('цепная реакция: ' + sub.summary);
+        }
+      }
     }
     return res;
   }
 
-  // Прогноз: что сделает узор, если замкнуть его сейчас (на копии состояния)
-  function forecast(state, group) {
+  // Прогноз: что сделает узор, если замкнуть его сейчас (на копии состояния).
+  // Отсрочка в прогнозе показывает эффект в момент срабатывания.
+  function forecast(state, group, closer) {
     const s = clone(state);
     s.quiet = true;
     const g = group.map((t) => s.board[idx(s, t.x, t.y)]);
     const before = s.players.map((m) => ({ hp: m.hp, shield: m.shield }));
-    const res = cast(s, g, null);
+    const res = cast(s, g, closer == null ? s.current : closer, { forecast: true, fireNow: true });
     res.delta = s.players.map((m, i) => ({ hp: m.hp - before[i].hp, shield: m.shield - before[i].shield, neutralized: m.neutralized }));
     return res;
   }
@@ -548,6 +665,7 @@
       if (done.has(c.id) || c.burnt) continue;
       const g = groupOf(state, c);
       g.forEach((t) => done.add(t.id));
+      if (g.some((t) => t.charge)) continue; // уже заряжен Отсрочкой
       if (openEnds(state, g).length === 0) groups.push(g);
     }
     return groups;
@@ -555,7 +673,7 @@
 
   function resolveAround(state, tile, closer) {
     for (const g of completedGroupsAround(state, tile)) {
-      if (g.some((t) => state.board[idx(state, t.x, t.y)] !== t || t.burnt)) continue;
+      if (g.some((t) => state.board[idx(state, t.x, t.y)] !== t || t.burnt || t.charge)) continue;
       cast(state, g, closer);
       if (state.players.some((m) => m.hp <= 0 || m.neutralized)) break;
     }
@@ -575,7 +693,7 @@
       state.over = true; state.winner = 'draw'; state.endReason = 'Поле насыщено плетениями до предела.';
     } else if (state.passes >= 2) {
       state.over = true; state.winner = 'draw'; state.endReason = 'Оба мага пасовали подряд.';
-    } else if (state.players.every(isExhausted)) {
+    } else if (state.players.every(isExhausted) && !state.pending.length) {
       state.over = true; state.winner = 'draw'; state.endReason = 'Запас маны и плетений у обоих магов иссяк.';
     }
     if (state.over) log(state, 'Конец дуэли: ' + state.endReason + (state.winner === 'draw' ? ' Ничья.' : ` Победа: ${state.players[state.winner].name}.`), 'big');
@@ -590,11 +708,32 @@
     }
   }
 
+  // Отсроченные заклинания игрока pi, чей срок настал
+  function firePending(state, pi) {
+    const due = state.pending.filter((p) => p.who === pi && p.fireTurn <= state.turn);
+    if (!due.length) return;
+    state.pending = state.pending.filter((p) => !due.includes(p));
+    const byId = new Map(state.board.filter(Boolean).map((t) => [t.id, t]));
+    for (const p of due) {
+      const tiles = p.ids.map((id) => byId.get(id));
+      if (tiles.some((t) => !t || t.burnt || state.board[idx(state, t.x, t.y)] !== t)) {
+        for (const t of tiles) if (t && !t.burnt && state.board[idx(state, t.x, t.y)] === t) { t.charge = null; extinguish(state, t); }
+        log(state, `⏳ Отсроченное заклинание ${state.players[pi].name} развеяно: узор повреждён.`, 'status');
+        continue;
+      }
+      for (const t of tiles) t.charge = null;
+      cast(state, tiles, pi, { fireNow: true });
+      if (state.players.some((m) => m.hp <= 0 || m.neutralized)) return;
+    }
+  }
+
   // Начало хода: статусы, существо. Возвращает true, если ход пропущен.
   function startTurn(state) {
     const pi = state.current;
     const m = state.players[pi];
     const out = [];
+    state.history.push({ turn: state.turn, mages: snapshotMages(state) });
+    if (state.history.length > 16) state.history.shift();
     for (const b of [m, m.creature].filter(Boolean)) {
       if (b.statuses.burn) {
         b.hp -= 1; out.push(`${who(m, b)} горит (−1)`);
@@ -604,7 +743,12 @@
     }
     const c = m.creature;
     if (c) {
-      if (c.statuses.frozen || c.statuses.stun) { delete c.statuses.frozen; delete c.statuses.stun; out.push(`${c.name} скован и бездействует`); }
+      if (c.statuses.frozen === 1) delete c.statuses.frozen;
+      if (c.statuses.frozen || c.statuses.stun) {
+        if (c.statuses.frozen) c.statuses.frozen = 1;
+        delete c.statuses.stun;
+        out.push(`${c.name} скован и бездействует`);
+      }
       else if (c.kind === 'fire' || c.kind === 'storm') {
         const o = state.players[opp(pi)];
         const dmg = c.kind === 'storm' && bearerOf(o).statuses.wet ? 2 : 1;
@@ -612,12 +756,23 @@
         dealDamage(state, opp(pi), dmg, null, o2);
         out.push(`${c.name} атакует ${o.name}: ${o2.join(', ')}`);
       } else if (c.kind === 'water' && m.hp < RULES.maxHp) { m.hp += 1; out.push(`${c.name} лечит +1`); }
+      else if (c.kind === 'earth') { m.shield += 1; out.push(`${c.name}: щит +1`); }
+      else if (c.kind === 'ice') {
+        const o = state.players[opp(pi)];
+        const ob = bearerOf(o);
+        if (!ob.statuses.chill && !ob.statuses.frozen && !ob.statuses.wet) { addStatus(ob, 'chill', RULES.chillDuration); out.push(`${c.name} студит ${who(o, ob)}: озноб`); }
+      }
     }
     if (out.length) log(state, `${m.name}, начало хода: ${out.join('; ')}.`, 'tick');
     if (checkEnd(state)) return false;
+    firePending(state, pi);
+    if (checkEnd(state)) return false;
+    // Заморозка: первый ход пропускается (2 → 1), и до следующего своего хода маг остаётся скованным —
+    // это окно, в которое Лёд превращает его в статую.
+    if (m.statuses.frozen === 1) delete m.statuses.frozen;
     if (m.statuses.frozen || m.statuses.stun) {
       const k = m.statuses.frozen ? 'frozen' : 'stun';
-      delete m.statuses[k];
+      if (k === 'frozen') m.statuses.frozen = 1; else delete m.statuses.stun;
       log(state, `${m.name} ${k === 'frozen' ? 'заморожен' : 'оглушён'} и пропускает ход.`, 'status');
       return true;
     }
@@ -656,7 +811,7 @@
   const api = {
     DIRS, CREATURES, STATUS_NAMES, NEGATIVE,
     createGame, applyMove, legalMoves, canPlace, rotateMask, uniqueRotations, placeCost, zoneSurcharge, rowDistance,
-    groupOf, openEnds, activeGroups, analyze, forecast, clone, previewPlacement, isExhausted, focusDir,
+    groupOf, openEnds, activeGroups, analyze, forecast, rewindSnapshot, clone, previewPlacement, isExhausted, focusDir,
     cell, idx,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

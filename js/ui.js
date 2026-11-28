@@ -10,7 +10,7 @@
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   const PLAYER_COLORS = ['#9b7bff', '#f2a93b'];
-  const KIND_COLORS = { action: '#ff6b6b', focus: '#ffd479' };
+  const KIND_COLORS = { action: '#ff6b6b', space: '#ffd479', time: '#7fe3d4' };
   const ESS_COLORS = { fire: '#ff8a3d', water: '#4aa8ff', ice: '#bfe8ff', storm: '#ffe066', earth: '#c49a6c' };
   const compColor = (cid) => COMPONENTS[cid].kind === 'essence' ? ESS_COLORS[cid] : KIND_COLORS[COMPONENTS[cid].kind];
   const ACTION_DESC = {
@@ -39,21 +39,23 @@
       lines += `<line x1="50" y1="50" x2="${x}" y2="${y}" stroke="${col}" stroke-width="18"/>`;
       lines += `<line x1="50" y1="50" x2="${x}" y2="${y}" stroke="${burnt ? '#2a2638' : '#fff'}" stroke-opacity=".35" stroke-width="4"/>`;
     }
-    const isFocus = comps.includes('focus');
-    const shown = comps.filter((c) => c !== 'focus');
+    const space = comps.find((c) => COMPONENTS[c].kind === 'space');
+    const shown = comps.filter((c) => COMPONENTS[c].kind !== 'space');
+    const gold = burnt ? '#5a5470' : '#ffd479';
+    const head = (deg, small) => `<g transform="rotate(${deg} 50 50)"><polygon points="${small ? '50,4 39,18 61,18' : '50,3 33,24 67,24'}" fill="${gold}" stroke="#0d0b16" stroke-width="2"/></g>`;
     let arrow = '';
-    const fd = isFocus ? E.focusDir(conns) : null;
-    if (fd) {
-      const deg = ROT_DEG[fd.bit];
-      arrow = `<g transform="rotate(${deg} 50 50)"><polygon points="50,3 33,24 67,24" fill="${burnt ? '#5a5470' : '#ffd479'}" stroke="#0d0b16" stroke-width="2"/></g>`;
-    }
-    const ring = shown.length ? compColor(shown[0]) : isFocus ? '#ffd479' : col;
+    const fd = space ? E.focusDir(conns) : null;
+    if (space === 'focus' && fd) arrow = head(ROT_DEG[fd.bit]);
+    else if (space === 'fan' && fd) arrow = head(ROT_DEG[fd.bit]) + head(ROT_DEG[fd.bit] - 45, true) + head(ROT_DEG[fd.bit] + 45, true);
+    else if (space === 'nova') arrow = [0, 90, 180, 270].map((d) => head(d, true)).join('');
+    const ring = shown.length ? compColor(shown[0]) : space ? '#ffd479' : col;
     const ring2 = shown[1] ? compColor(shown[1]) : ring;
     const g = (cid, x, fs) => `<text x="${x}" y="53" font-size="${fs}" fill="${burnt ? '#777' : compColor(cid)}" text-anchor="middle" dominant-baseline="middle">${COMPONENTS[cid].glyph}</text>`;
     let glyphs = '';
     if (shown.length === 1) glyphs = g(shown[0], 50, 26);
     else if (shown.length === 2) glyphs = g(shown[0], 38, 19) + g(shown[1], 63, 19);
-    else if (isFocus) glyphs = `<circle cx="50" cy="50" r="8" fill="${burnt ? '#5a5470' : '#ffd479'}"/>`;
+    else if (space === 'seek') glyphs = g('seek', 50, 28);
+    else if (space) glyphs = `<circle cx="50" cy="50" r="8" fill="${gold}"/>`;
     const r = comps.length ? 25 : 12;
     return `<svg class="tile-svg" viewBox="0 0 100 100" aria-hidden="true" style="${burnt ? 'filter:grayscale(1);opacity:.5' : ''}">
       <rect x="1" y="1" width="98" height="98" rx="8" fill="${bg}"/>
@@ -67,6 +69,11 @@
   function cardDesc(card) {
     if (!card.comps.length) return 'Связующее';
     return card.comps.map((c) => COMPONENTS[c].name).join(' + ');
+  }
+  // Подробное описание для конструктора и подсказок
+  function cardRules(card) {
+    if (!card.comps.length) return 'Без компонентов: удлиняет узор и растит его мощь.';
+    return card.comps.map((c) => `${COMPONENTS[c].glyph} ${COMPONENTS[c].name} (${D.KIND_NAMES[COMPONENTS[c].kind].toLowerCase()}): ${COMPONENTS[c].desc}`).join('. ') + '.';
   }
   function cardKind(card) {
     if (!card.comps.length) return 'link';
@@ -147,12 +154,12 @@
     const col = $('#collection');
     col.innerHTML = '';
     for (const card of CARDS) {
-      if (builder.filter !== 'all' && cardKind(card) !== builder.filter && !(builder.filter === 'focus' && card.comps.includes('focus'))) continue;
+      if (builder.filter !== 'all' && cardKind(card) !== builder.filter && !card.comps.some((c) => COMPONENTS[c].kind === builder.filter)) continue;
       const n = builder.counts[card.id] || 0;
       const box = el('div', 'ccard' + (n ? ' in' : ''));
       box.innerHTML = `${tileSVG(card.conns, card.comps, null, false)}
         <div class="cname">${card.name}</div>
-        <div class="cdesc">${cardDesc(card)}<br>связей: ${popcount(card.conns)} · мана: ${card.cost}</div>`;
+        <div class="cdesc">${cardRules(card)}<br>связей: ${popcount(card.conns)} · мана: ${card.cost}</div>`;
       const ctr = el('div', 'counter');
       const minus = el('button', null, '−'), plus = el('button', null, '+'), num = el('span', null, String(n));
       minus.setAttribute('aria-label', 'Убрать ' + card.name); plus.setAttribute('aria-label', 'Добавить ' + card.name);
@@ -417,8 +424,18 @@
       for (const [x, y] of hm.group) inGroup.add(y * s.w + x);
       if (hm.recipe && hm.recipe.kind === 'spell') {
         pathCls = beamClass(hm.recipe);
-        const destroys = hm.recipe.element === 'earth+fire' || hm.recipe.element === 'earth+storm';
-        for (const b of hm.recipe.beams) for (const [x, y] of b.cells) path.set(y * s.w + x, { arrow: b.dir.arrow, destroys });
+        const own = new Set(hm.group.map(([x, y]) => y * s.w + x));
+        for (const b of hm.recipe.beams) {
+          let budget = hm.recipe.beamPower;
+          for (const [x, y] of b.cells) {
+            const i = y * s.w + x;
+            const t = s.board[i];
+            let destroys = false;
+            if (t && !t.burnt && !own.has(i) && budget > 0) { destroys = true; budget--; }
+            const prev = path.get(i);
+            path.set(i, { arrow: prev ? prev.arrow : b.dir.arrow, destroys: destroys || (prev && prev.destroys) });
+          }
+        }
       }
     }
     const card = selectedCard();
@@ -431,7 +448,10 @@
       const zc = E.zoneSurcharge(s, v, y);
       let cls = 'cell' + (zc ? ' z' + zc : '');
       let html = '';
-      if (t) html = tileSVG(t.conns, CARD_BY_ID[t.cardId].comps, t.owner, t.burnt);
+      if (t) {
+        html = tileSVG(t.conns, CARD_BY_ID[t.cardId].comps, t.owner, t.burnt);
+        if (t.charge) html += `<span class="charge" title="Отсроченное заклинание">⏳${Math.max(0, t.charge.fireTurn - s.turn)}</span>`;
+      }
       else {
         if (legal.has(i)) cls += ' legal';
         if (openSet.has(i)) cls += ' open-end';
@@ -465,7 +485,7 @@
       if (card.cost > p.mana || !mine) box.classList.add('dim');
       const rot = ui.sel === i ? ui.rot : defaultRotation(card, vi);
       box.innerHTML = `<span class="cost">${card.cost}✦</span>${tileSVG(E.rotateMask(card.conns, rot), card.comps, vi, false)}<div class="cname">${card.name}</div><div class="small-muted">${cardDesc(card)}</div>`;
-      box.title = `${card.name}: ${cardDesc(card)}. Базовая стоимость ${card.cost} (+ доплата за дальность).`;
+      box.title = `${card.name}. ${cardRules(card)} Базовая стоимость ${card.cost} (+ доплата за дальность).`;
       box.onclick = () => {
         if (!mine) return;
         if (ui.sel === i) rotate();
@@ -480,7 +500,7 @@
 
   // Фокус по умолчанию смотрит на противника
   function defaultRotation(card, who) {
-    if (!card.comps.includes('focus')) return 0;
+    if (!card.comps.includes('focus') && !card.comps.includes('fan')) return 0;
     const want = (who != null ? who : ui.state.current) === 0 ? 1 : 4; // нижний стреляет вверх, верхний — вниз
     for (let r = 0; r < 4; r++) { const d = E.focusDir(E.rotateMask(card.conns, r)); if (d && d.bit === want) return r; }
     return 0;
@@ -501,7 +521,12 @@
     const parts = [];
     for (const a of r.actionIds) parts.push(`${COMPONENTS[a].glyph} ${COMPONENTS[a].name}${r.actions[a] > 1 ? ' ×' + r.actions[a] : ''}`);
     for (const e of r.essIds) parts.push(`${COMPONENTS[e].glyph} ${COMPONENTS[e].name}${r.essences[e] > 1 ? ' ×' + r.essences[e] : ''}`);
-    for (const b of r.beams) parts.push(`➤ фокус ${b.dir.arrow}`);
+    const SPACE_TXT = { focus: 'фокус', fan: 'веер', nova: 'звезда', seek: 'гончая' };
+    for (const sp of r.spaceIds) {
+      const arrows = r.beams.filter((b) => b.comp === sp).map((b) => b.dir.arrow).join('');
+      parts.push(`${COMPONENTS[sp].glyph} ${SPACE_TXT[sp]} ${arrows}${sp === 'seek' ? ' (в противника замкнувшего)' : ''}`);
+    }
+    for (const t of r.timeIds) parts.push(`${COMPONENTS[t].glyph} ${COMPONENTS[t].name.toLowerCase()}`);
     const comp = parts.join(' · ') || 'пустые связующие';
     let result;
     if (r.kind === 'unstable') result = `<span class="bad">Нестабильно (${r.reason}): при замыкании взорвётся и снесёт плетения вокруг.</span>`;
@@ -512,8 +537,11 @@
       const elDesc = r.element === 'pure' ? '' : ` · ${el.name}: ${el.desc}`;
       result = `<span class="spell">«${esc(r.name)}»</span> — ${act}${r.action === 'strike' || !r.action ? elDesc : ''}`;
       if (r.beams.length > 1) result += ` · мощь делится на ${r.beams.length} луча`;
+      if (r.delay) result += ` · <b>сработает через ${RULES.delayRounds} раунда</b>, мощь ×${RULES.delayPowerMul}`;
+      if (r.past) result += ` · цель сначала откатится на ${RULES.pastRounds} раунда назад`;
     }
-    return `<span class="recipe">${comp}</span> → ${result}<br>Узор: ${r.S} плет., мощь <b>${r.P}</b>${r.beams.length > 1 ? ` (по ${r.beamPower} на луч)` : ''}.`;
+    const pw = r.effP !== r.P ? `${r.effP} (с отсрочкой)` : r.P;
+    return `<span class="recipe">${comp}</span> → ${result}<br>Узор: ${r.S} плет., мощь <b>${pw}</b>${r.beams.length > 1 ? ` (по ${r.beamPower} на луч)` : ''}. Луч гасит до ${r.beamPower} плетений на пути.`;
   }
 
   function renderInfo() {
@@ -529,7 +557,7 @@
     }
     if (hm && hm.kind === 'tile') {
       const c = CARD_BY_ID[hm.tile.cardId];
-      const when = hm.open ? `Если замкнуть сейчас (осталось связей: <b>${hm.open}</b>)` : 'Сработает';
+      const when = hm.tile.charge ? `Заряжен, сработает в начале раунда ${hm.tile.charge.fireTurn}` : hm.open ? `Если замкнуть сейчас (осталось связей: <b>${hm.open}</b>)` : 'Сработает';
       box.innerHTML = `«${c.name}» (${esc(s.players[hm.tile.owner].name)}).<br>${recipeHTML(hm.recipe)}<br>${when}: <b>${esc(hm.forecast.parts.join('; '))}</b>`;
       return;
     }
@@ -583,10 +611,13 @@
     overlay(`<div class="rules">
       <h2>Правила</h2>
       <p>Вы снизу, противник сверху. Поле ${RULES.height}×${RULES.width} (по вертикали × по горизонтали). По очереди выкладывайте <b>плетения</b> из руки. Плетения, соединённые совпадающими связями, образуют <b>узор</b>. Когда у узора не остаётся связей в пустые клетки, он срабатывает. Край поля и выгоревшие плетения закрывают связи.</p>
-      <h3>Куда летит заклинание</h3>
-      <p><b>➤ Фокус</b> — концевое плетение со стрелкой. Заклинание вылетает из него по прямой в сторону стрелки. Ушло за верхний край — попало в верхнего мага, за нижний — в нижнего, вбок — улетело мимо. Кто сплёл узор, не важно: важно, куда смотрит стрелка. Узор без фокуса рассеивается. Несколько фокусов делят мощь.</p>
+      <h3>Пространство — куда летит</h3>
+      <p>Направление задают концевые плетения Пространства. <b>➤ Фокус</b> — один луч по стрелке. <b>⋔ Веер</b> — по стрелке и две диагонали. <b>✳ Звезда</b> — во все четыре стороны (и в себя тоже). <b>◎ Гончая</b> — в противника того, кто замкнул узор. Луч ушёл за верхний край — попал в верхнего мага, за нижний — в нижнего, вбок — мимо. Кто сплёл узор, не важно: важно направление. Без Пространства узор рассеивается. Мощь делится поровну между всеми лучами.</p>
+      <p>Луч проходит сквозь плетения и <b>гасит</b> их — до стольких, какова его мощь, начиная с ближних. Погашенные плетения выгорают и становятся неактивными. Если из-за этого чужой узор лишился последних открытых связей, он срабатывает — <b>цепная реакция</b>.</p>
+      <h3>Время — когда сработает</h3>
+      <p>Без Времени — сразу. <b>⏳ Отсрочка</b>: узор заряжается и срабатывает в начале хода замкнувшего через ${RULES.delayRounds} раунда, с мощью ×${RULES.delayPowerMul}; если за это время луч погасит любое его плетение — заклинание развеется. <b>⟲ Откат</b> (экспериментально): цель сначала возвращается в состояние ${RULES.pastRounds} раунда назад — здоровье, щит, статусы, — а потом получает эффект. Два разных Времени в узоре — нестабильно.</p>
       <h3>Что делает заклинание</h3>
-      <p>Одно действие задаёт форму: ⚔ Удар, ⛨ Щит, ✚ Исцеление, ♞ Призыв. Без действия — чары (только эффект стихии). Сущности сплавляются в одну стихию. <b>Два разных действия или три стихии</b> в узоре — он нестабилен и взорвётся при замыкании, снеся плетения вокруг. Так ломают чужие узоры.</p>
+      <p>Одно действие задаёт форму: ⚔ Удар, ⛨ Щит, ✚ Исцеление, ♞ Призыв. Без действия — чары (только эффект стихии). Сущности сплавляются в одну стихию. <b>Два разных действия, три стихии или два Времени</b> в узоре — он нестабилен и взорвётся при замыкании, снеся плетения вокруг. Так ломают чужие узоры.</p>
       <p>Мощь зависит от размера узора: 1→1, 2→2, 3→4, 4→6, 5→8, дальше +1. Узор из одного плетения не накладывает статусов.</p>
       <h3>Стихии</h3>
       <table>${singles}</table>

@@ -127,6 +127,7 @@ button:active { transform: translateY(1px); }
 .cell.ghost.ok { background: rgba(91, 209, 139, .15); }
 .cell.flash { animation: flash 1.2s ease-out; }
 .cell.ingroup { box-shadow: inset 0 0 0 2px var(--gold); }
+.cell .charge { position: absolute; right: 2px; bottom: 1px; font-size: 11px; font-weight: 700; color: #7fe3d4; text-shadow: 0 0 3px #000; pointer-events: none; }
 .cell .beam { position: absolute; inset: 0; display: grid; place-items: center; font-size: 16px; font-weight: 700; pointer-events: none; }
 .cell.path { box-shadow: inset 0 0 0 1px rgba(255, 140, 110, .5); }
 .cell.path .beam { color: #ff8c6e; background: rgba(255, 110, 90, .14); }
@@ -209,7 +210,8 @@ button:active { transform: translateY(1px); }
   .zones { width: 18px; padding: 2px 0; gap: 1px; }
   .zones span { font-size: 9px; }
   .cell { border-radius: 2px; }
-  .cell .beam { font-size: 11px; }
+  .cell .charge { position: absolute; right: 2px; bottom: 1px; font-size: 11px; font-weight: 700; color: #7fe3d4; text-shadow: 0 0 3px #000; pointer-events: none; }
+.cell .beam { font-size: 11px; }
   .mage-strip { gap: 8px 12px; padding: 6px 10px; }
   .mage-strip .mname { min-width: 0; }
   .barv { width: 60px; }
