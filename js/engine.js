@@ -256,9 +256,6 @@
     if (actionIds.length > 1) {
       r.kind = 'unstable';
       r.reason = 'конфликт действий: ' + actionIds.map((a) => COMPONENTS[a].name).join(' и ');
-    } else if (timeIds.length > 1) {
-      r.kind = 'unstable';
-      r.reason = 'конфликт времени: ' + timeIds.map((e) => COMPONENTS[e].name).join(' и ');
     } else if (!actionIds.length && !essIds.length) {
       r.kind = 'fizzle'; r.reason = neutralized.length ? 'стихии погасили друг друга, а действия нет' : 'нет ни действия, ни стихии';
     } else if (!sources.length) {

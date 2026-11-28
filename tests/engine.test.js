@@ -346,10 +346,26 @@ test('противоположности гасят друг друга попа
   assert(/погасили/.test(r.reason));
 });
 
-test('два разных Времени в одном узоре — нестабильно', () => {
+test('Отсрочка + Откат: через 2 раунда цель возвращается в момент замыкания и получает удар', () => {
   const s = game();
-  const g = [{ id: 1, cardId: 'x_delaystrike', x: 0, y: 0, conns: 5, owner: 0 }, { id: 2, cardId: 't_past_c', x: 0, y: 1, conns: 3, owner: 0 }];
-  assert.strictEqual(E.analyze(s, g).kind, 'unstable');
+  place(s, 'x_delaystrike', 0, 8, 0);   // удар + отсрочка, низ в край
+  pass(s);
+  place(s, 't_past_c', 0, 7, 1);        // угол E|S
+  assert.strictEqual(E.cell(s, 0, 7).conns, 6);
+  pass(s);
+  place(s, 'n_corner', 1, 7, 3);        // угол N|W
+  pass(s);
+  s.players[1].hp = 10;                 // в момент замыкания у верхнего 10
+  place(s, 'f_plain', 1, 6, UP);        // узор 4: мощь 6, с отсрочкой 9
+  assert(E.cell(s, 0, 8).charge, 'узор заряжен');
+  const r = E.analyze(s, E.groupOf(s, E.cell(s, 0, 8)));
+  assert.strictEqual(r.kind, 'spell');
+  assert(r.delay && r.past);
+  s.players[1].hp = 14;                 // противник успел подлечиться
+  const fireTurn = E.cell(s, 0, 8).charge.fireTurn;
+  while (s.turn < fireTurn || s.current !== 0) pass(s), s.passes = 0;
+  // откат к 10, затем удар 9
+  assert.strictEqual(hp(s, 1), 1);
 });
 
 test('Голем даёт хозяину +1 щита в начале хода', () => {
