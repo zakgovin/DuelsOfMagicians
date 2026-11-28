@@ -1,0 +1,39 @@
+// Собирает прототип в один HTML-файл (CSS и JS встроены).
+// Запуск: node tools/build-single.js [путь-вывода]
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const root = path.join(__dirname, '..');
+const out = process.argv[2] || path.join(root, 'dist', 'duels-of-magicians.html');
+const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+
+const html = read('index.html');
+const body = html.match(/<body>([\s\S]*)<\/body>/)[1]
+  .replace(/\s*<script src="[^"]+"><\/script>/g, '');
+const css = read('css/style.css');
+const scripts = ['js/cards.js', 'js/engine.js', 'js/ai.js', 'js/ui.js'].map(read);
+for (const s of scripts) if (s.includes('</script')) throw new Error('script contains </script');
+
+// Страница публикуется без своих <html>/<head>/<body>: оболочка добавляется при публикации.
+const page = `<title>Duels of Magicians</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+${css}
+/* --- однофайловая сборка --- */
+:root { color-scheme: dark; }
+html, body { background: var(--bg); }
+body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 16px; }
+#app { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
+#screen-menu { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.bar { top: env(safe-area-inset-top, 0px); }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .cell.flash { animation: none; } * { transition: none !important; } }
+</style>
+${body.trim()}
+${scripts.map((s) => '<script>\n' + s + '\n</script>').join('\n')}
+`;
+
+fs.mkdirSync(path.dirname(out), { recursive: true });
+fs.writeFileSync(out, page);
+console.log('written', out, (page.length / 1024).toFixed(1) + ' KB');
