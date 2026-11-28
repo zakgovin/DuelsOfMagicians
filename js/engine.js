@@ -237,22 +237,30 @@
     const S = group.length;
     const P = RULES.power(S);
     const actionIds = Object.keys(actions);
+    // Противоположные стихии гасят друг друга попарно (по числу плетений)
+    const rawEssences = Object.assign({}, essences);
+    const neutralized = [];
+    for (const [a, b] of RULES.opposites) {
+      const n = Math.min(essences[a] || 0, essences[b] || 0);
+      if (!n) continue;
+      neutralized.push({ a, b, n });
+      essences[a] -= n; essences[b] -= n;
+      if (!essences[a]) delete essences[a];
+      if (!essences[b]) delete essences[b];
+    }
     const essIds = Object.keys(essences).sort();
     const timeIds = Object.keys(times);
     const spaceIds = [...new Set(sources.map((b) => b.comp))];
-    const r = { S, P, actions, essences, times, actionIds, essIds, timeIds, spaceIds, cells: group.map((t) => [t.x, t.y]), closer };
+    const r = { S, P, actions, essences, rawEssences, neutralized, times, actionIds, essIds, timeIds, spaceIds, cells: group.map((t) => [t.x, t.y]), closer };
 
     if (actionIds.length > 1) {
       r.kind = 'unstable';
       r.reason = 'конфликт действий: ' + actionIds.map((a) => COMPONENTS[a].name).join(' и ');
-    } else if (essIds.length > 2) {
-      r.kind = 'unstable';
-      r.reason = 'слишком много стихий: ' + essIds.map((e) => COMPONENTS[e].name).join(', ');
     } else if (timeIds.length > 1) {
       r.kind = 'unstable';
       r.reason = 'конфликт времени: ' + timeIds.map((e) => COMPONENTS[e].name).join(' и ');
     } else if (!actionIds.length && !essIds.length) {
-      r.kind = 'fizzle'; r.reason = 'нет ни действия, ни стихии';
+      r.kind = 'fizzle'; r.reason = neutralized.length ? 'стихии погасили друг друга, а действия нет' : 'нет ни действия, ни стихии';
     } else if (!sources.length) {
       r.kind = 'fizzle'; r.reason = 'нет Пространства (фокуса) — заклинанию некуда лететь';
     } else {
@@ -371,7 +379,6 @@
       case 'earth+fire':
         dmg += 2; if (riders) { addStatus(b, 'burn', RULES.magmaBurnDuration); tag('долгое горение'); }
         break;
-      case 'fire+ice': dmg = Math.floor(dmg * 1.5); breakShield = true; break;
       case 'fire+storm': dmg += 3; pierce = true; break;
       case 'ice+water':
         dmg = Math.max(0, dmg - 1);
@@ -392,7 +399,17 @@
       case 'earth+ice':
         dmg += 2; if (riders) applyCold(state, mi, b, false, out);
         break;
-      case 'earth+storm': dmg = Math.floor(dmg / 2); break;
+      // ---- сплавы трёх стихий ----
+      case 'earth+fire+water':                                                            // Гейзер
+        dmg += 2; if (riders) { addStatus(m, 'blind', RULES.blindDuration); out.push('ослеплён'); }
+        break;
+      case 'earth+ice+water':                                                             // Ледник
+        if (riders) { applyCold(state, mi, b, true, out); if (!m.neutralized) { addStatus(m, 'mire', RULES.mireDuration); out.push('вязкость'); } }
+        break;
+      case 'fire+storm+water': dmg += 3; break;                                           // Паровой взрыв (+ гасит всё на пути)
+      case 'ice+storm+water':                                                             // Ледяной шторм
+        dmg += 2; if (riders) applyCold(state, mi, b, true, out);
+        break;
     }
     if (m.neutralized) return;
     if (breakShield && m.shield) { m.shield = 0; out.push('щит расколот'); }
@@ -427,26 +444,17 @@
     out.push(`появляется ${def.name} (${hp} здоровья)`);
   }
 
-  // Эффекты на траектории (Магма, Землетрясение). Возвращает число уничтоженных плетений.
   // Погасить плетение: оно выгорает и становится неактивным (в режиме очистки — исчезает)
   function extinguish(state, t) {
     if (state.options.burnMode === 'clear') state.board[idx(state, t.x, t.y)] = null;
     else { t.burnt = true; t.charge = null; }
   }
 
-  // Луч гасит все чужие для узора плетения на своём пути; Землетрясение рушит полосу шириной 3.
-  // Возвращает { burnt, wrecked, touched: [[x,y]...] }
+  // Луч гасит чужие для узора плетения на своём пути. Возвращает { burnt, wrecked, touched: [[x,y]...] }
   function applyPathEffects(state, r, beam, own) {
     const res = { burnt: 0, wrecked: 0, touched: [] };
-    if (r.element === 'earth+storm') {
-      const side = [[-beam.dir.dy, beam.dir.dx], [beam.dir.dy, -beam.dir.dx]];
-      for (const [x, y] of beam.cells) for (const [dx, dy] of [[0, 0]].concat(side)) {
-        const t = cell(state, x + dx, y + dy);
-        if (t && !own.has(t.id)) { state.board[idx(state, t.x, t.y)] = null; res.wrecked++; res.touched.push([t.x, t.y]); }
-      }
-    }
     // Луч гасит не больше плетений, чем его мощь, начиная с ближних к источнику
-    let budget = r.beamPower;
+    let budget = r.element === 'fire+storm+water' ? Infinity : r.beamPower; // Паровой взрыв гасит всё на пути
     for (const [x, y] of beam.cells) {
       if (budget <= 0) break;
       const t = cell(state, x, y);

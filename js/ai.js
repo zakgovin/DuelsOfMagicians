@@ -44,14 +44,16 @@
       case 'earth': if (withDamage) dmg += 2; pierce = true; break;
       case 'fire+water': if (riders) extra += 2.5; break;
       case 'earth+fire': if (withDamage) dmg += 2; if (riders) extra += 2.5; break;
-      case 'fire+ice': dmg = Math.floor(dmg * 1.5); extra += m.shield * 0.6; break;
       case 'fire+storm': if (withDamage) dmg += 3; pierce = true; break;
       case 'ice+water': dmg = Math.max(0, dmg - 1); extra += cold(true); break;
       case 'storm+water': if (withDamage) dmg += 1; if (riders) extra += 6; break;
       case 'earth+water': dmg = Math.floor(dmg / 2); if (riders) extra += 4; break;
       case 'ice+storm': if (withDamage) dmg += 1; extra += m.shield * 0.6 + cold(false); break;
       case 'earth+ice': if (withDamage) dmg += 2; extra += cold(false); break;
-      case 'earth+storm': dmg = Math.floor(dmg / 2); break;
+      case 'earth+fire+water': if (withDamage) dmg += 2; if (riders) extra += 2.5; break;
+      case 'earth+ice+water': extra += cold(true) + (riders ? 4 : 0); break;
+      case 'fire+storm+water': if (withDamage) dmg += 3; break;
+      case 'ice+storm+water': if (withDamage) dmg += 2; extra += cold(true); break;
     }
     if (!pierce && m.shield) dmg -= Math.min(m.shield, dmg) * 0.6;
     if (m.creature) dmg *= 0.7;

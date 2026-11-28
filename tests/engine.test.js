@@ -320,6 +320,32 @@ test('Лёд по скованному сразу после пропуска х
   assert.strictEqual(s.winner, 0);
 });
 
+test('три стихии сплавляются: Лёд + Молния + Вода = Ледяной шторм', () => {
+  const s = game();
+  const T = (id, x, y, conns) => ({ id: x * 10 + y + 1, cardId: id, x, y, conns: conns || 5, owner: 0 });
+  const r = E.analyze(s, [T('x_frostbite', 0, 1), T('e_storm_l', 0, 2), T('e_water_l', 0, 3), T('f_plain', 0, 0, 4)]);
+  assert.strictEqual(r.kind, 'spell');
+  assert(/Ледяной шторм/.test(r.name), r.name);
+});
+
+test('противоположности гасят друг друга попарно: Огонь ↔ Лёд, Молния ↔ Земля', () => {
+  const s = game();
+  const T = (id, y, conns) => ({ id: y + 1, cardId: id, x: 0, y, conns: conns || 5, owner: 0 });
+  // Лёд + Молния + Вода + Огонь: огонь гасит лёд → остаётся Гроза
+  let r = E.analyze(s, [T('f_plain', 0, 4), T('x_frostbite', 1), T('e_storm_l', 2), T('e_water_l', 3), T('e_fire_l', 4)]);
+  assert.strictEqual(r.kind, 'spell');
+  assert.strictEqual(r.element, 'storm+water');
+  assert.deepStrictEqual(r.neutralized, [{ a: 'fire', b: 'ice', n: 1 }]);
+  assert.strictEqual(r.S, 5, 'погашенные плетения всё равно растят узор');
+  // Два Огня и один Лёд → один Огонь
+  r = E.analyze(s, [T('f_plain', 0, 4), T('x_firestrike', 1), T('e_fire_l', 2), T('e_ice_l', 3)]);
+  assert.strictEqual(r.element, 'fire');
+  // Только Молния и Земля без действия → рассеивание
+  r = E.analyze(s, [T('f_plain', 0, 4), T('e_storm_l', 1), T('e_earth_l', 2)]);
+  assert.strictEqual(r.kind, 'fizzle');
+  assert(/погасили/.test(r.reason));
+});
+
 test('два разных Времени в одном узоре — нестабильно', () => {
   const s = game();
   const g = [{ id: 1, cardId: 'x_delaystrike', x: 0, y: 0, conns: 5, owner: 0 }, { id: 2, cardId: 't_past_c', x: 0, y: 1, conns: 3, owner: 0 }];

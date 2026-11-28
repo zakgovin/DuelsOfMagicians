@@ -520,7 +520,8 @@
   function recipeHTML(r) {
     const parts = [];
     for (const a of r.actionIds) parts.push(`${COMPONENTS[a].glyph} ${COMPONENTS[a].name}${r.actions[a] > 1 ? ' ×' + r.actions[a] : ''}`);
-    for (const e of r.essIds) parts.push(`${COMPONENTS[e].glyph} ${COMPONENTS[e].name}${r.essences[e] > 1 ? ' ×' + r.essences[e] : ''}`);
+    for (const e of Object.keys(r.rawEssences).sort()) parts.push(`${COMPONENTS[e].glyph} ${COMPONENTS[e].name}${r.rawEssences[e] > 1 ? ' ×' + r.rawEssences[e] : ''}`);
+    for (const nz of r.neutralized) parts.push(`<span class="bad">${COMPONENTS[nz.a].glyph}↔${COMPONENTS[nz.b].glyph} гасят друг друга${nz.n > 1 ? ' ×' + nz.n : ''}</span>`);
     const SPACE_TXT = { focus: 'фокус', fan: 'веер', nova: 'звезда', seek: 'гончая' };
     for (const sp of r.spaceIds) {
       const arrows = r.beams.filter((b) => b.comp === sp).map((b) => b.dir.arrow).join('');
@@ -605,7 +606,9 @@
       [['Реванш', 'primary', startGame], ['В меню', 'ghost', () => show('screen-menu')], ['Посмотреть поле', 'ghost', null]]);
   }
   function showRules() {
-    const combos = Object.entries(ELEMENTS).filter(([k]) => k.includes('+'))
+    const row = ([k, v]) => `<tr><td>${k.split('+').map((e) => COMPONENTS[e].glyph).join(' + ')} ${v.name}</td><td>${v.desc}</td></tr>`;
+    const triples = Object.entries(ELEMENTS).filter(([k]) => k.split('+').length === 3).map(row).join('');
+    const combos = Object.entries(ELEMENTS).filter(([k]) => k.split('+').length === 2)
       .map(([k, v]) => `<tr><td>${k.split('+').map((e) => COMPONENTS[e].glyph).join(' + ')} ${v.name}</td><td>${v.desc}</td></tr>`).join('');
     const singles = ['fire', 'water', 'ice', 'storm', 'earth'].map((k) => `<tr><td>${COMPONENTS[k].glyph} ${ELEMENTS[k].name}</td><td>${ELEMENTS[k].desc}</td></tr>`).join('');
     overlay(`<div class="rules">
@@ -617,12 +620,16 @@
       <h3>Время — когда сработает</h3>
       <p>Без Времени — сразу. <b>⏳ Отсрочка</b>: узор заряжается и срабатывает в начале хода замкнувшего через ${RULES.delayRounds} раунда, с мощью ×${RULES.delayPowerMul}; если за это время луч погасит любое его плетение — заклинание развеется. <b>⟲ Откат</b> (экспериментально): цель сначала возвращается в состояние ${RULES.pastRounds} раунда назад — здоровье, щит, статусы, — а потом получает эффект. Два разных Времени в узоре — нестабильно.</p>
       <h3>Что делает заклинание</h3>
-      <p>Одно действие задаёт форму: ⚔ Удар, ⛨ Щит, ✚ Исцеление, ♞ Призыв. Без действия — чары (только эффект стихии). Сущности сплавляются в одну стихию. <b>Два разных действия, три стихии или два Времени</b> в узоре — он нестабилен и взорвётся при замыкании, снеся плетения вокруг. Так ломают чужие узоры.</p>
+      <p>Одно действие задаёт форму: ⚔ Удар, ⛨ Щит, ✚ Исцеление, ♞ Призыв. Без действия — чары (только эффект стихии). Сущности сплавляются в одну стихию. <b>Два разных действия или два Времени</b> в узоре — он нестабилен и взорвётся при замыкании, снеся плетения вокруг. Так ломают чужие узоры.</p>
       <p>Мощь зависит от размера узора: 1→1, 2→2, 3→4, 4→6, 5→8, дальше +1. Узор из одного плетения не накладывает статусов.</p>
       <h3>Стихии</h3>
       <table>${singles}</table>
       <h3>Сплавы двух стихий</h3>
       <table>${combos}</table>
+      <h3>Сплавы трёх стихий</h3>
+      <table>${triples}</table>
+      <h3>Противоположности</h3>
+      <p><b>🔥 Огонь ↔ ❄ Лёд</b> и <b>⚡ Молния ↔ ⛰ Земля</b> гасят друг друга попарно: два Огня и один Лёд дают один Огонь. Вода нейтральна и сочетается со всеми. Встроить противоположную стихию в чужой узор — способ его ослабить.</p>
       <h3>Мана и дальность</h3>
       <p>Ближние 3 ряда — без доплаты, каждый следующий ряд дороже на 1 маны: +1, +2 … до +6 у края противника. Строить у себя дёшево, ломать чужое дорого. Мана не восстанавливается. Сбрасывать плетения нельзя: если ходить нечем — пас.</p>
       <h3>Конец</h3>
