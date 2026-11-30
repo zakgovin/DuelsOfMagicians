@@ -4,7 +4,7 @@
   'use strict';
 
   const DATA = (typeof module !== 'undefined' && module.exports) ? require('./cards.js') : root.DOM_DATA;
-  const { RULES, COMPONENTS, CARD_BY_ID, ELEMENTS } = DATA;
+  const { RULES, COMPONENTS, CARD_BY_ID, ELEMENTS, CLASSES } = DATA;
 
   const DIRS = [
     { bit: 1, dx: 0, dy: -1, opp: 4, arrow: '↑' },
@@ -52,9 +52,9 @@
   }
 
   // ---------- Создание ----------
-  function newMage(name, deckIds, ai) {
+  function newMage(name, deckIds, ai, cls) {
     return {
-      name, ai: !!ai,
+      name, ai: !!ai, cls: cls || null, abilityUsed: false,
       hp: RULES.maxHp, shield: 0, mana: RULES.startMana,
       statuses: {}, creature: null,
       deck: deckIds.slice(), hand: [], ash: [], // ash — «пепел»: выгоревшие и разрушенные плетения владельца
@@ -71,8 +71,8 @@
       h: RULES.height,
       board: Array.from({ length: RULES.width * RULES.height }, () => null),
       players: [
-        newMage(opts.players[0].name, opts.decks[0], opts.players[0].ai),
-        newMage(opts.players[1].name, opts.decks[1], opts.players[1].ai),
+        newMage(opts.players[0].name, opts.decks[0], opts.players[0].ai, opts.players[0].cls),
+        newMage(opts.players[1].name, opts.decks[1], opts.players[1].ai, opts.players[1].cls),
       ],
       current: 0,
       turn: 1,
@@ -679,6 +679,11 @@
         }
       }
     });
+    if (canUseAbility(state, pi)) {
+      const ab = abilityOf(p);
+      if (ab.target === 'tile') for (const [x, y] of abilityTargets(state)) moves.push({ type: 'ability', x, y });
+      else moves.push({ type: 'ability' });
+    }
     moves.push({ type: 'pass' });
     return moves;
   }
@@ -700,11 +705,78 @@
     return !canAfford(p, cheapest);
   }
 
+  // ---------- Способности классов ----------
+  function abilityOf(p) { return p.cls && CLASSES[p.cls] ? CLASSES[p.cls].ability : null; }
+  function canUseAbility(state, pi) {
+    const p = state.players[pi];
+    const ab = abilityOf(p);
+    if (!ab || p.abilityUsed || p.mana < ab.cost || state.over) return false;
+    if (ab.target === 'tile') return state.board.some((t) => t && !t.burnt);
+    return true;
+  }
+  // Цели способности с прицелом: все активные плетения
+  function abilityTargets(state) { return state.board.filter((t) => t && !t.burnt).map((t) => [t.x, t.y]); }
+  function useAbility(state, pi, move) {
+    const p = state.players[pi];
+    const ab = abilityOf(p);
+    const oi = opp(pi);
+    const o = state.players[oi];
+    const ob = bearerOf(o);
+    const out = [];
+    p.mana -= ab.cost;
+    p.abilityUsed = true;
+    switch (ab.id) {
+      case 'spark': dealDamage(state, oi, 1, { attacker: pi }, out); break;
+      case 'downpour': {
+        const wasWet = !!ob.statuses.wet;
+        addStatus(ob, 'wet', RULES.wetDuration);
+        addStatus(p, 'wet', RULES.wetDuration);
+        if (p.statuses.burn) delete p.statuses.burn;
+        out.push('оба мага мокрые');
+        if (wasWet) dealDamage(state, oi, 2, { attacker: pi }, out);
+        break;
+      }
+      case 'stance': addStatus(p, 'armor', 3); out.push('броня на 3 хода'); break;
+      case 'chill':
+        if (o.statuses.armor) { delete o.statuses.armor; out.push('броня трескается от мороза'); }
+        if (ob.statuses.wet && !ob.statuses.frozen) {
+          delete ob.statuses.chill; delete ob.statuses.wet; ob.statuses.frozen = 2;
+          out.push(`${who(o, ob)}: заморожен`);
+        } else if (ob.statuses.chill || ob.statuses.frozen) dealDamage(state, oi, 1, { attacker: pi }, out);
+        else { addStatus(ob, 'chill', RULES.chillDuration); out.push(`${who(o, ob)}: озноб`); }
+        break;
+      case 'unravel': {
+        const t = move && cell(state, move.x, move.y);
+        extinguish(state, t);
+        out.push(`погашено «${CARD_BY_ID[t.cardId].name}» (${t.x + 1}:${t.y + 1})`);
+        state.lastCast.push({ cells: [[t.x, t.y]], beams: [], name: ab.name });
+        // погашенное плетение могло закрыть последние связи соседнего узора
+        for (const d of DIRS) {
+          const n = cell(state, t.x + d.dx, t.y + d.dy);
+          if (!n || n.burnt || n.charge) continue;
+          const g = groupOf(state, n);
+          if (openEnds(state, g).length === 0) cast(state, g, pi, { depth: 1 });
+        }
+        break;
+      }
+    }
+    log(state, `✧ ${p.name}: «${ab.name}» — ${out.join(', ')}.`, 'ability');
+  }
+
   function applyMove(state, move) {
     if (state.over) return false;
     const pi = state.current;
     const p = state.players[pi];
     state.lastCast = [];
+    if (move.type === 'ability') {
+      if (!canUseAbility(state, pi)) return false;
+      const ab = abilityOf(p);
+      if (ab.target === 'tile') { const t = cell(state, move.x, move.y); if (!t || t.burnt) return false; }
+      useAbility(state, pi, move);
+      state.passes = 0;
+      checkEnd(state);
+      return true; // ход продолжается: способность не заменяет выкладку
+    }
     if (move.type === 'place') {
       const cid = p.hand[move.handIndex];
       if (!cid) return false;
@@ -806,6 +878,7 @@
     const m = state.players[pi];
     const out = [];
     state.history.push({ turn: state.turn, mages: snapshotMages(state) });
+    m.abilityUsed = false;
     m.mana = Math.min(RULES.startMana, m.mana + RULES.manaPerTurn);
     if (state.history.length > 16) state.history.shift();
     for (const b of [m, m.creature].filter(Boolean)) {
@@ -890,7 +963,7 @@
 
   const api = {
     DIRS, CREATURES, STATUS_NAMES, NEGATIVE,
-    createGame, applyMove, legalMoves, canPlace, rotateMask, uniqueRotations, placeCost, zoneSurcharge, rowDistance,
+    createGame, applyMove, legalMoves, canUseAbility, abilityOf, abilityTargets, canPlace, rotateMask, uniqueRotations, placeCost, zoneSurcharge, rowDistance,
     groupOf, openEnds, activeGroups, analyze, forecast, rewindSnapshot, canAfford, paySplit, clone, previewPlacement, isExhausted, focusDir,
     cell, idx,
   };

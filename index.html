@@ -27,13 +27,15 @@
             <div class="pcfg p0">
               <label>Игрок 1 · снизу</label>
               <input id="name-0" value="Маг Аметист" maxlength="20">
-              <select id="deck-0"></select>
+              <select id="class-0" aria-label="Класс игрока 1"></select>
+              <select id="deck-0" aria-label="Колода игрока 1"></select>
               <button class="ghost small" data-build="0">Собрать колоду…</button>
             </div>
             <div class="pcfg p1">
               <label id="label-1">ИИ · сверху</label>
               <input id="name-1" value="Маг Янтарь" maxlength="20">
-              <select id="deck-1"></select>
+              <select id="class-1" aria-label="Класс игрока 2"></select>
+              <select id="deck-1" aria-label="Колода игрока 2"></select>
               <button class="ghost small" data-build="1">Собрать колоду…</button>
             </div>
           </div>
@@ -113,6 +115,7 @@
       <footer class="hand-bar">
         <div id="hand" class="hand"></div>
         <div class="hand-actions">
+          <button id="btn-ability" class="ghost ability"></button>
           <button id="btn-rotate" class="ghost" title="Повернуть (R / правый клик)">⟳ Повернуть</button>
           <button id="btn-pass" class="ghost">Пас</button>
         </div>

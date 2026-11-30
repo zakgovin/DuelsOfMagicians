@@ -9,7 +9,9 @@
   const ENG = isNode ? require('./engine.js') : root.DOM_ENGINE;
   const { CARD_BY_ID, RULES } = DATA;
 
-  function mageValue(m) {
+  // foeCls — класс противника этого мага: против Криоманта (Лёд, Стужа) быть мокрым опасно — заморозят сразу
+  function mageValue(m, foeCls) {
+    const wetDanger = foeCls === 'cryo' ? 8 : 1.5;
     if (m.neutralized || m.hp <= 0) return -1000;
     // плетения — ресурс: выбросить плетение в пустой узор — потеря
     let v = m.hp * 1.0 + m.shield * 0.6 + m.mana * 0.35 + Math.min(m.hand.length, 6) * 0.5 + (m.hand.length + m.deck.length) * 0.45;
@@ -18,7 +20,7 @@
     if (m.statuses.frozen) v -= 7;
     if (m.statuses.stun) v -= 5;
     if (s.chill) v -= 4;
-    if (s.wet) v -= 1.5;
+    if (s.wet) v -= wetDanger;
     if (s.burn) v -= 1.2 * s.burn;
     if (m.statuses.mire) v -= 1.5 * m.statuses.mire;
     if (m.statuses.blind) v -= 2;
@@ -99,7 +101,18 @@
       const ends = ENG.openEnds(state, g).length;
       if (!ends) continue;
       const r = ENG.analyze(state, g);
-      if (r.kind === 'unstable') continue;
+      if (r.kind === 'unstable') {
+        // нестабильный узор — мина: при замыкании снесёт всё вокруг. Плохо, если рядом мои плетения
+        const ids = new Set(g.map((t) => t.id));
+        let mine = 0, theirs = 0;
+        for (const t of g) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const n = ENG.cell(state, t.x + dx, t.y + dy);
+          if (!n || n.burnt || (ids.has(n.id) && (dx || dy))) continue;
+          if (n.owner === me) mine++; else theirs++;
+        }
+        v += 0.35 * (theirs - mine);
+        continue;
+      }
       if (!r.actionIds.length && !r.essIds.length) {
         // заготовка: свой фокус без содержимого — безопасное начало узора (перехватывать в нём нечего)
         if (r.beams.length) {
@@ -145,7 +158,8 @@
       if (state.winner === 'draw') return -30;
       return -100000;
     }
-    return mageValue(state.players[me]) - mageValue(state.players[1 - me]) + boardPotential(state, me);
+    const P = state.players;
+    return mageValue(P[me], P[1 - me].cls) - mageValue(P[1 - me], P[me].cls) + boardPotential(state, me);
   }
 
   // Типовые плетения, которыми противник может замкнуть открытый узор (его руку ИИ не подсматривает)
@@ -178,9 +192,66 @@
     return worst;
   }
 
+  // Лучшее замыкание своим плетением на следующем ходу (если противник «пропустит»): учит строить узор
+  // в несколько ходов — фокус, содержимое, закрытие. Возвращает оценку или null.
+  function bestFollowUp(s1, me) {
+    if (s1.over) return null;
+    let s = s1;
+    if (s.current !== me) {
+      s = ENG.clone(s1); s.quiet = true;
+      ENG.applyMove(s, { type: 'pass' });
+      s.passes = 0;
+      if (s.over || s.current !== me) return null;
+    }
+    const P = s.players[me];
+    const cells = new Map();
+    for (const g of ENG.activeGroups(s)) {
+      if (g.filter((t) => t.owner === me).length * 2 < g.length) continue; // только свои узоры
+      for (const e of ENG.openEnds(s, g)) cells.set(e.x + ',' + e.y, e);
+    }
+    let best = null;
+    const seen = new Set();
+    for (const e of cells.values()) {
+      P.hand.forEach((cid, hi) => {
+        if (seen.has(cid + '@' + e.x + ',' + e.y)) return;
+        seen.add(cid + '@' + e.x + ',' + e.y);
+        const card = CARD_BY_ID[cid];
+        if (!ENG.canAfford(P, ENG.placeCost(s, me, cid, e.y).total)) return;
+        for (const rot of ENG.uniqueRotations(card.conns)) {
+          if (!ENG.canPlace(s, e.x, e.y, ENG.rotateMask(card.conns, rot))) continue;
+          const s2 = ENG.clone(s); s2.quiet = true;
+          ENG.applyMove(s2, { type: 'place', handIndex: hi, x: e.x, y: e.y, rot });
+          if (!s2.lastCast || !s2.lastCast.length) continue;
+          const v = evaluate(s2, me);
+          if (best == null || v > best) best = v;
+        }
+      });
+    }
+    return best;
+  }
+
+  // Ход делает мой узор с действием нестабильным? (самоподрыв)
+  function selfSabotage(before, after, mv, me) {
+    const t = ENG.cell(after, mv.x, mv.y);
+    if (!t || t.burnt) return false;
+    const g = ENG.groupOf(after, t);
+    if (ENG.analyze(after, g).kind !== 'unstable') return false;
+    // был ли среди соседей мой узор с одним действием
+    for (const d of ENG.DIRS) {
+      const n = ENG.cell(before, mv.x + d.dx, mv.y + d.dy);
+      if (!n || n.burnt) continue;
+      const gb = ENG.groupOf(before, n);
+      if (gb.filter((q) => q.owner === me).length * 2 < gb.length) continue;
+      const rb = ENG.analyze(before, gb);
+      if (rb.kind !== 'unstable' && rb.actionIds.length === 1) return true;
+    }
+    return false;
+  }
+
   function chooseMove(state, opts) {
+    opts = opts || {};
     const me = state.current;
-    const noise = (opts && opts.noise) != null ? opts.noise : 0.2;
+    const noise = opts.noise != null ? opts.noise : 0.2;
     const moves = ENG.legalMoves(state);
     const scored = [];
     for (const mv of moves) {
@@ -197,23 +268,31 @@
         // оплата здоровьем — ещё дороже, чем кажется
         const cost = ENG.placeCost(state, me, state.players[me].hand[mv.handIndex], mv.y).total;
         score -= 0.5 * ENG.paySplit(state.players[me], cost).hp;
+        // не взрывать собственный узор конфликтом действий
+        if (!s.lastCast.length && selfSabotage(state, s, mv, me)) score -= 4;
       }
       score += (Math.random() - 0.5) * noise;
       scored.push({ mv, score, s });
     }
-    // Взгляд на ход вперёд для лучших кандидатов: что противник сделает с оставленными открытыми узорами
+    // Взгляд вперёд для лучших кандидатов: ответ противника и моё замыкание на следующем ходу
     scored.sort((a, b) => b.score - a.score);
-    const K = Math.min(opts && opts.lookahead != null ? opts.lookahead : 6, scored.length);
+    const K = Math.min(opts.lookahead != null ? opts.lookahead : 8, scored.length);
     let best = scored[0];
     let bestFinal = -Infinity;
     for (let i = 0; i < K; i++) {
       const c = scored[i];
+      let final = c.score;
       const w = worstReply(c.s, me);
-      const final = w == null ? c.score : c.score - 0.7 * Math.max(0, c.score - w);
+      if (w != null) final -= 0.7 * Math.max(0, c.score - w);
+      if (opts.plan !== false) {
+        const f = bestFollowUp(c.s, me);
+        if (f != null) final += 0.35 * Math.max(0, f - c.score);
+      }
       if (final > bestFinal) { bestFinal = final; best = c; }
     }
     return best ? best.mv : { type: 'pass' };
   }
+
 
 
   const api = { chooseMove, evaluate };

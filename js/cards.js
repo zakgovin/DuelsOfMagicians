@@ -27,7 +27,7 @@
     strikeMul: 1.5,       // урон Удара = мощь × это число (с округлением вверх)
     extinguishShare: 0.5, // луч гасит до (мощь луча × это число) плетений на пути
     actionConflict: 'explode', // 'explode' | 'majority' (эксперимент)
-    armorPerHit: 3,
+    armorPerHit: 4,
     armorBreakPower: 8,   // удар лучом такой мощи и больше раскалывает броню       // Броня: на столько уменьшается каждый удар
     armorDuration: 8,     // и столько ходов держится
     armorThorns: 1,       // шипы брони: столько урона получает ударивший за каждый удар
@@ -177,6 +177,48 @@
     c('x_waterwhip',  'Водяной хлыст',  'LINE',  ['strike', 'water'], 2),
   ];
 
+  // ---------- Классы ----------
+  // У каждого класса — свои плетения (плюс нейтральные, доступные всем) и способность:
+  // раз за свой ход, за ману, не заменяет выкладку плетения.
+  const CLASSES = {
+    pyro: {
+      name: 'Пиромант', archetype: 'Агро', glyph: '🔥',
+      ability: { id: 'spark', name: 'Искра', cost: 3, desc: '1 урона противнику' },
+    },
+    storm: {
+      name: 'Буревестник', archetype: 'Баланс', glyph: '⚡',
+      ability: { id: 'downpour', name: 'Ливень', cost: 2, desc: 'оба мага мокрые (огонь по мокрому гаснет паром); если противник уже был мокрым — ещё 2 урона молнией' },
+    },
+    keeper: {
+      name: 'Хранитель', archetype: 'Баланс', glyph: '⛰',
+      ability: { id: 'stance', name: 'Каменная стойка', cost: 2, desc: 'броня на 3 хода (−4 с каждого удара, шипы) — против частых мелких ударов' },
+    },
+    cryo: {
+      name: 'Криомант', archetype: 'Контроль', glyph: '❄',
+      ability: { id: 'chill', name: 'Стужа', cost: 3, desc: 'раскалывает броню; Озноб противнику; мокрого — замораживает (пропуск хода); уже озябшему или замороженному — 1 урона' },
+    },
+    chrono: {
+      name: 'Хрономант', archetype: 'Контроль', glyph: '⏳',
+      ability: { id: 'unravel', name: 'Распутывание', cost: 1, target: 'tile', desc: 'погасить любое активное плетение на поле (заряженный узор при этом развеивается)' },
+    },
+  };
+
+  // Какому классу доступно плетение. Не указано — нейтральное (доступно всем).
+  const CARD_CLASSES = {
+    pyro: ['f_fire', 'e_fire_l', 'e_fire_c', 'x_firestrike', 'x_firedart', 'x_salamander', 'f_seek'],
+    storm: ['f_storm', 'e_storm_l', 'e_storm_c', 'x_shock', 'x_stormdart', 'x_sparkler', 'x_waterwhip', 'x_tidewall', 'x_waterveil', 'f_water', 'x_spring'],
+    keeper: ['f_earth', 'e_earth_l', 'e_earth_c', 'e_earth_e', 'x_earthfist', 'x_stoneskin', 'x_stonescale', 'x_golem', 'x_spring', 'x_glacier'],
+    cryo: ['f_ice', 'e_ice_l', 'e_ice_c', 'e_ice_e', 'x_frostbite', 'x_icewater', 'x_iceguard', 'x_glacier', 'a_insight_l', 'a_insight_c', 'a_insight_e'],
+    chrono: ['t_delay_l', 't_delay_c', 't_past_c', 'x_delaystrike', 'f_fan', 'f_nova', 'f_seek', 'x_deepsight', 'a_insight_l', 'a_insight_c', 'a_insight_e', 'e_storm_l', 'e_storm_c', 'x_stormdart'],
+  };
+  for (const card of CARDS) card.classes = [];
+  for (const [cls, ids] of Object.entries(CARD_CLASSES)) for (const id of ids) {
+    const card = CARDS.find((c) => c.id === id);
+    if (!card) throw new Error('нет плетения ' + id);
+    card.classes.push(cls);
+  }
+  const cardAllowed = (card, cls) => !card.classes.length || card.classes.includes(cls);
+
   const CARD_BY_ID = Object.fromEntries(CARDS.map((x) => [x.id, x]));
 
   function deck(spec) {
@@ -193,11 +235,11 @@
     },
     storm: {
       name: 'Буревестник', archetype: 'Баланс', desc: 'намочить и ударить молнией, искровики',
-      cards: deck({ f_plain: 4, f_storm: 2, a_strike_l: 4, a_strike_c: 3, x_shock: 3, e_storm_l: 2, x_waterwhip: 3, e_water_l: 2, x_sparkler: 2, x_waterveil: 4, x_spring: 2, n_line: 2, n_end: 4, a_strike_e: 3 }),
+      cards: deck({ f_plain: 4, f_storm: 3, a_strike_l: 4, a_strike_c: 3, x_shock: 4, e_storm_l: 2, x_waterwhip: 3, e_water_l: 2, x_waterveil: 4, x_stormdart: 2, n_line: 2, n_end: 4, a_strike_e: 3 }),
     },
     cryo: {
       name: 'Криомант', archetype: 'Контроль', desc: 'оковы, ледяной страж, добор и статуя',
-      cards: deck({ f_plain: 4, f_ice: 3, f_fan: 1, x_icewater: 2, x_frostbite: 4, x_glacier: 3, e_ice_l: 3, e_water_l: 2, a_strike_l: 4, a_strike_c: 2, x_iceguard: 1, a_insight_e: 3, a_channel_e: 1, e_ice_e: 2, n_end: 3, n_corner: 2 }),
+      cards: deck({ f_plain: 4, f_ice: 4, x_icewater: 2, x_frostbite: 4, x_glacier: 3, e_ice_l: 3, e_water_l: 2, a_strike_l: 4, a_strike_c: 2, x_iceguard: 1, a_insight_e: 3, a_channel_e: 1, e_ice_e: 2, n_end: 3, n_corner: 2 }),
     },
     keeper: {
       name: 'Хранитель', archetype: 'Баланс', desc: 'каменный кулак, голем, щиты и лечение',
@@ -205,11 +247,11 @@
     },
     chrono: {
       name: 'Хрономант', archetype: 'Контроль', desc: 'отсрочка, откат, Веер и Звезда, добор и мана',
-      cards: deck({ f_plain: 4, f_seek: 3, f_fan: 2, x_delaystrike: 4, t_delay_l: 2, t_past_c: 3, a_strike_l: 4, a_strike_c: 1, e_storm_l: 3, e_water_l: 2, x_deepsight: 1, a_insight_e: 4, a_channel_e: 2, n_end: 3, x_stormdart: 2 }),
+      cards: deck({ f_plain: 4, f_seek: 3, f_fan: 2, x_delaystrike: 4, t_delay_l: 2, t_past_c: 3, a_strike_l: 4, a_strike_c: 3, e_storm_l: 3, e_water_l: 2, x_deepsight: 1, a_insight_e: 4, n_end: 3, x_stormdart: 2 }),
     },
   };
 
-  const api = { RULES, SHAPES, COMPONENTS, KIND_NAMES, ELEMENTS, ESSENCE_IDS, CARDS, CARD_BY_ID, PRESET_DECKS, DIR: { N, E, S, W } };
+  const api = { RULES, SHAPES, COMPONENTS, KIND_NAMES, ELEMENTS, CLASSES, cardAllowed, ESSENCE_IDS, CARDS, CARD_BY_ID, PRESET_DECKS, DIR: { N, E, S, W } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DOM_DATA = api;
 })(typeof self !== 'undefined' ? self : this);

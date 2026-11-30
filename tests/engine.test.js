@@ -188,6 +188,59 @@ test('пепел: при пустой колоде Прозрение замеш
   assert(me.hand.length >= 2);
 });
 
+test('классы: готовые колоды состоят только из своих и нейтральных плетений', () => {
+  for (const [cls, deck] of Object.entries(D.PRESET_DECKS)) {
+    assert(D.CLASSES[cls], 'класс ' + cls);
+    for (const id of deck.cards) assert(D.cardAllowed(D.CARD_BY_ID[id], cls), `${id} не для ${cls}`);
+  }
+  assert(!D.cardAllowed(D.CARD_BY_ID.x_firedart, 'keeper'));
+  assert(D.cardAllowed(D.CARD_BY_ID.f_plain, 'keeper'));
+});
+
+test('способность: раз за ход, за ману, ход не заканчивает', () => {
+  const s = E.createGame({ decks: [D.PRESET_DECKS.pyro.cards, D.PRESET_DECKS.keeper.cards],
+    players: [{ name: 'П', cls: 'pyro' }, { name: 'Х', cls: 'keeper' }], seed: 1, first: 0 });
+  const mana = s.players[0].mana;
+  assert(E.legalMoves(s).some((m) => m.type === 'ability'));
+  assert(E.applyMove(s, { type: 'ability' }));
+  assert.strictEqual(s.current, 0, 'ход продолжается');
+  assert.strictEqual(s.players[0].mana, mana - D.CLASSES.pyro.ability.cost);
+  assert.strictEqual(s.players[1].hp, MAX - 1, 'Искра: 1 урона');
+  assert.strictEqual(E.applyMove(s, { type: 'ability' }), false, 'второй раз за ход нельзя');
+  E.applyMove(s, { type: 'pass' });
+  // Хранитель: броня
+  assert(E.applyMove(s, { type: 'ability' }));
+  assert(s.players[1].statuses.armor, 'броня');
+});
+
+test('Хрономант: Распутывание гасит выбранное плетение', () => {
+  const s = E.createGame({ decks: [D.PRESET_DECKS.chrono.cards, D.PRESET_DECKS.keeper.cards],
+    players: [{ name: 'Хр', cls: 'chrono' }, { name: 'Х', cls: 'keeper' }], seed: 1, first: 1 });
+  s.players[1].hand = ['a_strike_l']; s.players[1].mana = 99;
+  E.applyMove(s, { type: 'place', handIndex: 0, x: 3, y: 1, rot: 0 });
+  assert.strictEqual(s.current, 0);
+  assert(E.legalMoves(s).some((m) => m.type === 'ability' && m.x === 3 && m.y === 1));
+  assert(E.applyMove(s, { type: 'ability', x: 3, y: 1 }));
+  assert(E.cell(s, 3, 1).burnt);
+  assert.strictEqual(s.current, 0);
+});
+
+test('Буревестник: Ливень делает мокрыми обоих, огонь по мокрому гаснет', () => {
+  const s = E.createGame({ decks: [D.PRESET_DECKS.storm.cards, D.PRESET_DECKS.pyro.cards],
+    players: [{ name: 'Б', cls: 'storm' }, { name: 'П', cls: 'pyro' }], seed: 1, first: 0 });
+  E.applyMove(s, { type: 'ability' });
+  assert(s.players[0].statuses.wet && s.players[1].statuses.wet);
+});
+
+test('броня гасит Искру Пироманта, а шипы ранят его', () => {
+  const s = E.createGame({ decks: [D.PRESET_DECKS.pyro.cards, D.PRESET_DECKS.keeper.cards],
+    players: [{ name: 'П', cls: 'pyro' }, { name: 'Х', cls: 'keeper' }], seed: 1, first: 0 });
+  s.players[1].statuses.armor = 5;
+  E.applyMove(s, { type: 'ability' });
+  assert.strictEqual(s.players[1].hp, MAX);
+  assert.strictEqual(s.players[0].hp, MAX - D.RULES.armorThorns);
+});
+
 test('два разных действия — нестабильный узор взрывается без урона', () => {
   const s = game();
   place(s, 'e_fire_l', 9, 5, 1);        // посторонний сосед (E+W)

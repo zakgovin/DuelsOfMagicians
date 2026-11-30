@@ -85,21 +85,28 @@
   const popcount = (m) => { let c = 0; while (m) { c += m & 1; m >>= 1; } return c; };
 
   // ---------- Колоды ----------
-  function allDecks() {
-    const out = Object.entries(PRESET_DECKS).map(([k, v]) => ({ key: 'preset:' + k, name: `${v.name} · ${v.archetype} — ${v.desc}`, cards: v.cards }));
-    const custom = store.get('dom2_custom_decks', {});
+  const CLASSES = D.CLASSES;
+  const CLASS_IDS = Object.keys(CLASSES);
+  const classTitle = (c) => `${CLASSES[c].glyph} ${CLASSES[c].name} · ${CLASSES[c].archetype}`;
+  // Колоды класса: готовая + собранные игроком для этого класса
+  function decksFor(cls) {
+    const out = [];
+    if (PRESET_DECKS[cls]) out.push({ key: 'preset:' + cls, cls, name: `Готовая — ${PRESET_DECKS[cls].desc}`, cards: PRESET_DECKS[cls].cards });
+    const custom = store.get('dom3_custom_decks', {});
     for (const [k, v] of Object.entries(custom)) {
-      if (v.cards.length === RULES.deckSize && v.cards.every((id) => CARD_BY_ID[id])) out.push({ key: 'custom:' + k, name: '★ ' + v.name, cards: v.cards });
+      if (v.cls !== cls || v.cards.length !== RULES.deckSize) continue;
+      if (!v.cards.every((id) => CARD_BY_ID[id] && D.cardAllowed(CARD_BY_ID[id], cls))) continue;
+      out.push({ key: 'custom:' + k, cls, name: '★ ' + v.name, cards: v.cards });
     }
     return out;
   }
-  function deckByKey(key) { return allDecks().find((d) => d.key === key) || allDecks()[0]; }
+  function deckFor(cls, key) { const list = decksFor(cls); return list.find((d) => d.key === key) || list[0]; }
 
   // ---------- Меню ----------
   const setup = Object.assign({
     mode: 'ai', match: 'strict', burn: 'inactive',
-    names: ['Маг Аметист', 'Маг Янтарь'], decks: ['preset:pyro', 'preset:storm'],
-  }, store.get('dom2_setup', {}));
+    names: ['Маг Аметист', 'Маг Янтарь'], classes: ['keeper', 'pyro'], decks: ['preset:keeper', 'preset:pyro'],
+  }, store.get('dom3_setup', {}));
 
   function bindSeg(id, key) {
     const seg = document.getElementById(id);
@@ -108,22 +115,30 @@
       b.onclick = () => { setup[key] = b.dataset.v; seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); refreshMenu(); };
     });
   }
-  function fillDeckSelect(sel, value) {
+  function fillSelect(sel, items, value) {
     sel.innerHTML = '';
-    for (const d of allDecks()) { const o = el('option', null, esc(d.name)); o.value = d.key; sel.appendChild(o); }
+    for (const [v, label] of items) { const o = el('option', null, esc(label)); o.value = v; sel.appendChild(o); }
     sel.value = value;
     if (!sel.value) sel.selectedIndex = 0;
+    return sel.value;
   }
   function refreshMenu() {
     $('#label-1').textContent = setup.mode === 'ai' ? 'ИИ · сверху' : 'Игрок 2 · сверху';
-    for (const i of [0, 1]) { fillDeckSelect($('#deck-' + i), setup.decks[i]); $('#name-' + i).value = setup.names[i]; }
-    store.set('dom2_setup', setup);
+    for (const i of [0, 1]) {
+      setup.classes[i] = fillSelect($('#class-' + i), CLASS_IDS.map((c) => [c, classTitle(c)]), setup.classes[i]);
+      setup.decks[i] = fillSelect($('#deck-' + i), decksFor(setup.classes[i]).map((d) => [d.key, d.name]), setup.decks[i]);
+      $('#name-' + i).value = setup.names[i];
+      const ab = CLASSES[setup.classes[i]].ability;
+      $('#class-' + i).title = `Способность «${ab.name}» (${ab.cost} маны): ${ab.desc}`;
+    }
+    store.set('dom3_setup', setup);
   }
   function initMenu() {
     bindSeg('opt-mode', 'mode'); bindSeg('opt-match', 'match'); bindSeg('opt-burn', 'burn');
     for (const i of [0, 1]) {
-      $('#deck-' + i).onchange = (e) => { setup.decks[i] = e.target.value; store.set('dom2_setup', setup); };
-      $('#name-' + i).oninput = (e) => { setup.names[i] = e.target.value || ('Маг ' + (i + 1)); store.set('dom2_setup', setup); };
+      $('#class-' + i).onchange = (e) => { setup.classes[i] = e.target.value; setup.decks[i] = 'preset:' + e.target.value; refreshMenu(); };
+      $('#deck-' + i).onchange = (e) => { setup.decks[i] = e.target.value; store.set('dom3_setup', setup); };
+      $('#name-' + i).oninput = (e) => { setup.names[i] = e.target.value || ('Маг ' + (i + 1)); store.set('dom3_setup', setup); };
     }
     document.querySelectorAll('[data-build]').forEach((b) => (b.onclick = () => openBuilder(+b.dataset.build)));
     $('#btn-start').onclick = startGame;
@@ -133,16 +148,18 @@
   function show(id) { document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === id)); }
 
   // ---------- Конструктор колоды ----------
-  const builder = { who: 0, counts: {}, filter: 'all' };
+  const builder = { who: 0, cls: 'pyro', counts: {}, filter: 'all' };
   function loadCounts(cards) { builder.counts = {}; for (const id of cards) builder.counts[id] = (builder.counts[id] || 0) + 1; }
   function openBuilder(who) {
     builder.who = who;
-    loadCounts(deckByKey(setup.decks[who]).cards);
-    $('#builder-who').textContent = setup.names[who];
+    builder.cls = setup.classes[who];
+    loadCounts(deckFor(builder.cls, setup.decks[who]).cards);
+    const ab = CLASSES[builder.cls].ability;
+    $('#builder-who').innerHTML = `${esc(setup.names[who])} — ${classTitle(builder.cls)} <span class="class-hint">способность «${ab.name}» (${ab.cost}✦): ${ab.desc}</span>`;
     const ps = $('#builder-preset');
     ps.innerHTML = '<option value="">Загрузить готовую…</option>';
-    for (const d of allDecks()) { const o = el('option', null, esc(d.name)); o.value = d.key; ps.appendChild(o); }
-    ps.onchange = () => { if (!ps.value) return; loadCounts(deckByKey(ps.value).cards); ps.value = ''; renderBuilder(); };
+    for (const d of decksFor(builder.cls)) { const o = el('option', null, esc(d.name)); o.value = d.key; ps.appendChild(o); }
+    ps.onchange = () => { if (!ps.value) return; loadCounts(deckFor(builder.cls, ps.value).cards); ps.value = ''; renderBuilder(); };
     document.querySelectorAll('#builder-filters button').forEach((b) => {
       b.onclick = () => { builder.filter = b.dataset.f; document.querySelectorAll('#builder-filters button').forEach((x) => x.classList.toggle('on', x === b)); renderBuilder(); };
     });
@@ -155,12 +172,15 @@
   function renderBuilder() {
     const col = $('#collection');
     col.innerHTML = '';
-    for (const card of CARDS) {
+    // сначала классовые плетения, потом нейтральные
+    const pool = CARDS.filter((c) => D.cardAllowed(c, builder.cls)).sort((a, b) => (b.classes.length ? 1 : 0) - (a.classes.length ? 1 : 0));
+    for (const card of pool) {
       if (builder.filter !== 'all' && cardKind(card) !== builder.filter && !card.comps.some((c) => COMPONENTS[c].kind === builder.filter)) continue;
       const n = builder.counts[card.id] || 0;
       const box = el('div', 'ccard' + (n ? ' in' : ''));
+      const tag = card.classes.length ? `<div class="class-hint">${card.classes.map((c) => CLASSES[c].glyph + ' ' + CLASSES[c].name).join(', ')}</div>` : '<div class="class-hint">нейтральное</div>';
       box.innerHTML = `${tileSVG(card.conns, card.comps, null, false)}
-        <div class="cname">${card.name}</div>
+        <div class="cname">${card.name}</div>${tag}
         <div class="cdesc">${cardRules(card)}<br>связей: ${popcount(card.conns)} · мана: ${card.cost}</div>`;
       const ctr = el('div', 'counter');
       const minus = el('button', null, '−'), plus = el('button', null, '+'), num = el('span', null, String(n));
@@ -183,10 +203,10 @@
     const cards = [];
     for (const [id, n] of Object.entries(builder.counts)) for (let i = 0; i < n; i++) cards.push(id);
     if (cards.length !== RULES.deckSize) return;
-    const custom = store.get('dom2_custom_decks', {});
-    const key = 'p' + builder.who;
-    custom[key] = { name: 'Колода ' + setup.names[builder.who], cards };
-    store.set('dom2_custom_decks', custom);
+    const custom = store.get('dom3_custom_decks', {});
+    const key = builder.cls + '-p' + builder.who;
+    custom[key] = { cls: builder.cls, name: `${CLASSES[builder.cls].name}: колода ${setup.names[builder.who]}`, cards };
+    store.set('dom3_custom_decks', custom);
     setup.decks[builder.who] = 'custom:' + key;
     refreshMenu();
     show('screen-menu');
@@ -209,8 +229,8 @@
   function startGame() {
     clearTimeout(ui.aiTimer);
     ui.state = E.createGame({
-      decks: [deckByKey(setup.decks[0]).cards, deckByKey(setup.decks[1]).cards],
-      players: [{ name: setup.names[0] }, { name: setup.names[1], ai: setup.mode === 'ai' }],
+      decks: [deckFor(setup.classes[0], setup.decks[0]).cards, deckFor(setup.classes[1], setup.decks[1]).cards],
+      players: [{ name: setup.names[0], cls: setup.classes[0] }, { name: setup.names[1], cls: setup.classes[1], ai: setup.mode === 'ai' }],
       options: { matchMode: setup.match, burnMode: setup.burn },
     });
     ui.sel = null; ui.rot = 0; ui.hover = null; ui.revealed = null;
@@ -241,6 +261,15 @@
 
   function onCellClick(x, y) {
     const t = E.cell(ui.state, x, y);
+    if (ui.targeting) {
+      // прицел способности: выбрать активное плетение
+      if (t && !t.burnt && humanCanAct()) {
+        ui.targeting = false;
+        if (E.applyMove(ui.state, { type: 'ability', x, y })) { afterMove(); return; }
+      }
+      flashInfo('<span class="bad">Выберите активное (не выгоревшее) плетение на поле. Esc — отмена.</span>');
+      return;
+    }
     if (ui.sel == null || !humanCanAct() || t) {
       ui.hover = [x, y]; ui.touchPending = null;
       renderHover();
@@ -363,7 +392,7 @@
       cr = `<span class="creature" title="${esc(E.CREATURES[c.kind].ability)}">${c.glyph} ${c.name} ${c.hp}/${c.maxHp} ${cst}</span>`;
     }
     return `
-      <div class="mname"><span style="color:${PLAYER_COLORS[i]}">${esc(m.name)}</span><small>${i === 1 ? 'сверху' : 'снизу'}${m.ai ? ' · ИИ' : ''}</small></div>
+      <div class="mname"><span style="color:${PLAYER_COLORS[i]}">${esc(m.name)}</span><small>${m.cls ? CLASSES[m.cls].glyph + ' ' + CLASSES[m.cls].name + ' · ' : ''}${i === 1 ? 'сверху' : 'снизу'}${m.ai ? ' · ИИ' : ''}</small></div>
       <div class="mstat">♥ <div class="barv hp"><i style="width:${Math.max(0, m.hp) / RULES.maxHp * 100}%"></i></div><b>${m.hp}</b></div>
       <div class="mstat">✦ <div class="barv mana"><i style="width:${Math.min(100, m.mana / RULES.startMana * 100)}%"></i></div><b>${m.mana}</b></div>
       <div class="mstat">⛨ <b>${m.shield}</b></div>
@@ -463,6 +492,7 @@
         }
       }
       if (inGroup.has(i)) cls += ' ingroup';
+      if (ui.targeting && t && !t.burnt) cls += ' target';
       const p = path.get(i);
       if (p) { cls += ' path' + (pathCls ? ' ' + pathCls : '') + (p.destroys ? ' destroy' : ''); html += `<span class="beam">${p.arrow}</span>`; }
       const flash = node.classList.contains('flash');
@@ -491,13 +521,24 @@
       box.onclick = () => {
         if (!mine) return;
         if (ui.sel === i) rotate();
-        else { ui.sel = i; ui.rot = defaultRotation(card); ui.touchPending = null; renderHand(); renderHover(); }
+        else { ui.sel = i; ui.targeting = false; ui.rot = defaultRotation(card); ui.touchPending = null; renderHand(); renderHover(); }
       };
       h.appendChild(box);
     });
     const can = humanCanAct();
     $('#btn-rotate').disabled = !can || ui.sel == null;
     $('#btn-pass').disabled = !can;
+    // способность класса
+    const me = s.players[vi];
+    const ab = E.abilityOf(me);
+    const btn = $('#btn-ability');
+    btn.hidden = !ab;
+    if (ab) {
+      btn.textContent = `${CLASSES[me.cls].glyph} ${ab.name} · ${ab.cost}✦`;
+      btn.title = `${ab.name} (${ab.cost} маны, раз за ход, ход не заканчивает): ${ab.desc}`;
+      btn.disabled = !(vi === s.current && can && E.canUseAbility(s, vi));
+      btn.classList.toggle('on', !!ui.targeting);
+    }
   }
 
   // Фокус по умолчанию смотрит на противника
@@ -552,6 +593,11 @@
     const box = $('#info');
     if (!s) return;
     if (infoFlash) { box.innerHTML = infoFlash; return; }
+    if (ui.targeting) {
+      const ab = E.abilityOf(s.players[s.current]);
+      box.innerHTML = `<span class="spell">«${ab.name}»</span>: щёлкните активное плетение на поле, чтобы погасить его (${ab.cost} маны). Esc или кнопка способности — отмена.`;
+      return;
+    }
     const hm = hoverModel();
     const card = selectedCard();
     if (hm && hm.kind === 'burnt') {
@@ -637,6 +683,9 @@
       <p>Ближние 3 ряда — без доплаты, каждый следующий ряд дороже на 1 маны: +1, +2 … до +6 у края противника. Строить у себя дёшево, ломать чужое дорого. В начале каждого своего хода маг восстанавливает ${RULES.manaPerTurn} маны (не выше ${RULES.startMana}). Если маны не хватает, недостающее платится здоровьем 1:1 — но не ниже 1 здоровья. Сбрасывать плетения нельзя: если ходить нечем — пас.</p>
       <h3>Броня и пепел</h3>
       <p><b>Броня</b> (Щит со стихией): каждый удар по магу слабее на ${RULES.armorPerHit}, горение не действует, ${RULES.armorDuration} хода. Сильна против частых мелких ударов. Лёд, Время (Отсрочка, Откат) и удар мощностью ${RULES.armorBreakPower}+ раскалывают броню. <b>Пепел</b>: выгоревшие и разрушенные плетения уходят в пепел владельца; Прозрение замешивает пепел обратно в колоду — контроль, который добирает, не истощается.</p>
+      <h3>Классы</h3>
+      <p>Маг выбирает класс. В колоду можно брать плетения своего класса и нейтральные. Способность класса — раз за свой ход, за ману, ход не заканчивает (кнопка рядом с «Пас»).</p>
+      <table>${CLASS_IDS.map((c) => `<tr><td>${classTitle(c)}</td><td>«${CLASSES[c].ability.name}» (${CLASSES[c].ability.cost}✦): ${CLASSES[c].ability.desc}</td></tr>`).join('')}</table>
       <h3>Стратегии</h3>
       <p><b>Агро</b> — дешёвые узоры из 2–3 плетений (Огненный дротик, Искра), жалящие существа и Гончая: успеть раньше, чем противник соберёт большое. <b>Контроль</b> — гасить чужие узоры лучами, гасить стихии противоположными, замораживать, добирать плетения и восполнять ману, а побеждать поздно и крупно. <b>Баланс</b> — существа, щиты, лечение и крепкие удары средней дальности. Готовые колоды в меню подписаны стратегией.</p>
       <h3>Конец</h3>
@@ -649,6 +698,17 @@
   // ---------- Кнопки ----------
   function initGameControls() {
     $('#btn-rotate').onclick = rotate;
+    $('#btn-ability').onclick = () => {
+      if (!humanCanAct()) return;
+      const ab = E.abilityOf(ui.state.players[ui.state.current]);
+      if (ab && ab.target === 'tile') {
+        ui.targeting = !ui.targeting;
+        ui.sel = null;
+        renderHand(); renderHover();
+        return;
+      }
+      if (E.applyMove(ui.state, { type: 'ability' })) afterMove();
+    };
     $('#btn-pass').onclick = () => {
       if (!humanCanAct()) return;
       E.applyMove(ui.state, { type: 'pass' });
@@ -660,7 +720,7 @@
     document.addEventListener('keydown', (e) => {
       if (!$('#screen-game').classList.contains('active') || !$('#overlay').classList.contains('hidden')) return;
       if (e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') rotate();
-      else if (e.key === 'Escape') { ui.sel = null; renderHand(); renderHover(); }
+      else if (e.key === 'Escape') { ui.sel = null; ui.targeting = false; renderHand(); renderHover(); }
       else if (/^[1-5]$/.test(e.key) && humanCanAct()) {
         const i = +e.key - 1;
         const hand = ui.state.players[ui.state.current].hand;
