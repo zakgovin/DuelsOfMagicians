@@ -207,7 +207,7 @@
   const CARD_CLASSES = {
     pyro: ['f_fire', 'e_fire_l', 'e_fire_c', 'x_firestrike', 'x_firedart', 'x_salamander', 'f_seek'],
     storm: ['f_storm', 'e_storm_l', 'e_storm_c', 'x_shock', 'x_stormdart', 'x_sparkler', 'x_waterwhip', 'x_tidewall', 'x_waterveil', 'f_water', 'x_spring'],
-    keeper: ['f_earth', 'e_earth_l', 'e_earth_c', 'e_earth_e', 'x_earthfist', 'x_stoneskin', 'x_stonescale', 'x_golem', 'x_spring', 'x_glacier'],
+    keeper: ['f_earth', 'e_earth_l', 'e_earth_c', 'e_earth_e', 'x_earthfist', 'x_stoneskin', 'x_stonescale', 'x_golem', 'x_spring'],
     cryo: ['f_ice', 'e_ice_l', 'e_ice_c', 'e_ice_e', 'x_frostbite', 'x_icewater', 'x_iceguard', 'x_glacier', 'a_insight_l', 'a_insight_c', 'a_insight_e'],
     chrono: ['t_delay_l', 't_delay_c', 't_past_c', 'x_delaystrike', 'f_fan', 'f_nova', 'f_seek', 'x_deepsight', 'a_insight_l', 'a_insight_c', 'a_insight_e', 'e_storm_l', 'e_storm_c', 'x_stormdart'],
   };
@@ -243,7 +243,7 @@
     },
     keeper: {
       name: 'Хранитель', archetype: 'Баланс', desc: 'каменный кулак, голем, щиты и лечение',
-      cards: deck({ f_plain: 4, f_earth: 3, x_earthfist: 4, x_stonescale: 4, a_strike_t: 2, x_golem: 3, a_strike_l: 3, a_strike_c: 3, x_glacier: 2, x_spring: 2, e_earth_e: 2, n_line: 3, n_end: 3, a_strike_e: 2 }),
+      cards: deck({ f_plain: 4, f_earth: 3, x_earthfist: 4, x_stonescale: 4, a_strike_t: 2, x_golem: 2, a_strike_l: 4, a_strike_c: 3, e_earth_c: 2, e_earth_e: 2, e_earth_l: 2, n_line: 2, n_end: 4, a_strike_e: 2 }),
     },
     chrono: {
       name: 'Хрономант', archetype: 'Контроль', desc: 'отсрочка, откат, Веер и Звезда, добор и мана',
