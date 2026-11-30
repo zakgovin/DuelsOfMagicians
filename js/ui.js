@@ -87,7 +87,7 @@
   // ---------- Колоды ----------
   const CLASSES = D.CLASSES;
   const CLASS_IDS = Object.keys(CLASSES);
-  const classTitle = (c) => `${CLASSES[c].glyph} ${CLASSES[c].name} · ${CLASSES[c].archetype}`;
+  const classTitle = (c) => `${CLASSES[c].glyph} ${CLASSES[c].name} (${CLASSES[c].archetype.toLowerCase()})`;
   // Колоды класса: готовая + собранные игроком для этого класса
   function decksFor(cls) {
     const out = [];
@@ -123,7 +123,7 @@
     return sel.value;
   }
   function refreshMenu() {
-    $('#label-1').textContent = setup.mode === 'ai' ? 'ИИ · справа' : 'Игрок 2 · справа';
+    $('#label-1').textContent = setup.mode === 'ai' ? 'ИИ, справа' : 'Игрок 2, справа';
     for (const i of [0, 1]) {
       setup.classes[i] = fillSelect($('#class-' + i), CLASS_IDS.map((c) => [c, classTitle(c)]), setup.classes[i]);
       setup.decks[i] = fillSelect($('#deck-' + i), decksFor(setup.classes[i]).map((d) => [d.key, d.name]), setup.decks[i]);
@@ -181,7 +181,7 @@
       const tag = card.classes.length ? `<div class="class-hint">${card.classes.map((c) => CLASSES[c].glyph + ' ' + CLASSES[c].name).join(', ')}</div>` : '<div class="class-hint">нейтральное</div>';
       box.innerHTML = `${tileSVG(card.conns, card.comps, null, false)}
         <div class="cname">${card.name}</div>${tag}
-        <div class="cdesc">${cardRules(card)}<br>связей: ${popcount(card.conns)} · мана: ${card.cost}</div>`;
+        <div class="cdesc">${cardRules(card)}<br>связей: ${popcount(card.conns)}, мана: ${card.cost}</div>`;
       const ctr = el('div', 'counter');
       const minus = el('button', null, '−'), plus = el('button', null, '+'), num = el('span', null, String(n));
       minus.setAttribute('aria-label', 'Убрать ' + card.name); plus.setAttribute('aria-label', 'Добавить ' + card.name);
@@ -429,9 +429,9 @@
     let txt;
     if (s.over) txt = 'Дуэль окончена';
     else {
-      txt = `Ход ${s.round} · инициатива: <span class="dot" style="background:${PLAYER_COLORS[s.initiative]}"></span>${esc(s.players[s.initiative].name)}`;
-      if (ui.planner != null) txt += ` · планирует <b style="color:${PLAYER_COLORS[ui.planner]}">${esc(s.players[ui.planner].name)}</b>`;
-      else if (s.players.some((m, i) => m.ai && !s.plans[i].ready)) txt += ' · противник планирует…';
+      txt = `Ход ${s.round}. Инициатива: <span class="dot" style="background:${PLAYER_COLORS[s.initiative]}"></span>${esc(s.players[s.initiative].name)}`;
+      if (ui.planner != null) txt += `. Планирует <b style="color:${PLAYER_COLORS[ui.planner]}">${esc(s.players[ui.planner].name)}</b>`;
+      else if (s.players.some((m, i) => m.ai && !s.plans[i].ready)) txt += '. Противник планирует…';
     }
     $('#turn-label').innerHTML = txt;
   }
@@ -446,18 +446,18 @@
     if (!s.over) {
       if (plan.skip) badge = '<div class="plan-badge skip">пропускает ход</div>';
       else if (plan.ready) badge = '<div class="plan-badge ready">✓ ход готов</div>';
-      else if (ui.planner === i) badge = `<div class="plan-badge">планирует · плетений ${plan.tiles.length}${plan.ability ? ' + способность' : ''}</div>`;
+      else if (ui.planner === i) badge = `<div class="plan-badge">планирует, плетений: ${plan.tiles.length}${plan.ability ? ' + способность' : ''}</div>`;
       else badge = '<div class="plan-badge">думает…</div>';
     }
     return `
-      <div class="mname"><span style="color:${PLAYER_COLORS[i]}">${esc(m.name)}</span><small>${m.cls ? CLASSES[m.cls].glyph + ' ' + CLASSES[m.cls].name : ''} · ${SIDE[i]}${m.ai ? ' · ИИ' : ''}</small></div>
+      <div class="mname"><span style="color:${PLAYER_COLORS[i]}">${esc(m.name)}</span><small>${m.cls ? CLASSES[m.cls].glyph + ' ' + CLASSES[m.cls].name + ', ' : ''}${SIDE[i]}${m.ai ? ', ИИ' : ''}</small></div>
       <div class="mstat" title="Здоровье">♥ <div class="barv hp"><i style="width:${Math.max(0, m.hp) / RULES.maxHp * 100}%"></i></div><b>${m.hp}</b></div>
       <div class="mstat" title="Мана (максимум ${RULES.maxMana}, +${RULES.manaPerTurn} за ход)">✦ <div class="barv mana"><i style="width:${Math.min(100, m.mana / RULES.maxMana * 100)}%"></i></div><b>${m.mana}</b></div>
       <div class="mstat" title="Щит поглощает урон до здоровья">⛨ щит <b>${m.shield}</b></div>
       <div class="mstat minor">рука <b>${m.hand.length}</b></div>
       <div class="mstat minor">колода <b>${m.deck.length}</b></div>
       <div class="mstat minor" title="Выгоревшие плетения; Прозрение замешивает их обратно">пепел <b>${m.ash.length}</b></div>
-      <div class="mstat compact">рука ${m.hand.length} · колода ${m.deck.length} · пепел ${m.ash.length}</div>
+      <div class="mstat compact">рука ${m.hand.length}, колода ${m.deck.length}, пепел ${m.ash.length}</div>
       <div class="statuses">${statusChips(m)}</div>
       ${badge}`;
   }
@@ -468,7 +468,7 @@
     if (!m.creatures.length) return h + '<div class="crt-empty">пусто — удары идут прямо в мага</div>';
     m.creatures.forEach((c, k) => {
       h += `<div class="crt${k === 0 ? ' first' : ''}" title="${esc(c.name)}: ${esc(E.CREATURES[c.kind].ability)}${k === 0 ? '. Стоит первым — ловит направленные в мага заклинания.' : ''}">
-        <span class="cg">${c.glyph}</span><span>${esc(c.name)}${k === 0 ? ' · ①' : ''}</span>
+        <span class="cg">${c.glyph}</span><span>${esc(c.name)}${k === 0 ? ' ①' : ''}</span>
         <div class="barv hp"><i style="width:${Math.max(0, c.hp) / c.maxHp * 100}%"></i></div><b>${c.hp}/${c.maxHp}</b>
         <div class="statuses">${statusChips(c)}</div></div>`;
     });
@@ -622,7 +622,7 @@
     btn.hidden = !ab;
     if (ab) {
       const planned = plan && plan.ability;
-      btn.textContent = planned ? `✓ ${ab.name}` : `${CLASSES[me.cls].glyph} ${ab.name} · ${ab.cost}✦`;
+      btn.textContent = planned ? `✓ ${ab.name}` : `${CLASSES[me.cls].glyph} ${ab.name} (${ab.cost}✦)`;
       btn.title = `${ab.name} (${ab.cost} маны, раз за ход, срабатывает в конце хода первой): ${ab.desc}`;
       btn.disabled = !(can && E.canUseAbility(s, ui.planner));
       btn.classList.toggle('on', !!ui.targeting || !!planned);
@@ -659,18 +659,18 @@
       parts.push(`${COMPONENTS[sp].glyph} ${SPACE_TXT[sp]} ${arrows}${sp === 'seek' ? ' (в противника замкнувшего)' : ''}`);
     }
     for (const t of r.timeIds) parts.push(`${COMPONENTS[t].glyph} ${COMPONENTS[t].name.toLowerCase()}`);
-    const comp = parts.join(' · ') || 'пустые связующие';
+    const comp = parts.join(', ') || 'пустые связующие';
     let result;
     if (r.kind === 'unstable') result = `<span class="bad">Нестабильно (${r.reason}): при замыкании взорвётся и снесёт плетения вокруг.</span>`;
     else if (r.kind === 'fizzle') result = `<span class="bad">Рассеется: ${r.reason}.</span>`;
     else {
       const elx = ELEMENTS[r.element];
       const act = ACTION_DESC[r.action || 'none'];
-      const elDesc = r.element === 'pure' ? '' : ` · ${elx.name}: ${elx.desc}`;
+      const elDesc = r.element === 'pure' ? '' : `; ${elx.name}: ${elx.desc}`;
       result = `<span class="spell">«${esc(r.name)}»</span> — ${act}${r.action === 'strike' || !r.action ? elDesc : ''}`;
-      if (r.beams.length > 1) result += ` · мощь делится на ${r.beams.length} луча`;
-      if (r.delay) result += ` · <b>сработает через ${RULES.delayRounds} хода</b>, мощь ×${RULES.delayPowerMul}`;
-      if (r.past) result += ` · цель сначала откатится на ${RULES.pastRounds} хода назад`;
+      if (r.beams.length > 1) result += `; мощь делится на ${r.beams.length} луча`;
+      if (r.delay) result += `; <b>сработает через ${RULES.delayRounds} хода</b>, мощь ×${RULES.delayPowerMul}`;
+      if (r.past) result += `; цель сначала откатится на ${RULES.pastRounds} хода назад`;
     }
     const pw = r.effP !== r.P ? `${r.effP} (с отсрочкой)` : r.P;
     let line = `<span class="recipe">${comp}</span> → ${result}<br>Узор: ${r.S} плет., мощь <b>${pw}</b>${r.beams.length > 1 ? ` (по ${r.beamPower} на луч)` : ''}. Луч гасит до ${r.element === 'fire+storm+water' ? 'всех' : Math.floor(r.beamPower * RULES.extinguishShare)} плетений на пути.`;
@@ -759,7 +759,7 @@
   function showGameOver() {
     const s = ui.state;
     const title = s.winner === 'draw' ? 'Ничья' : `Победа: ${esc(s.players[s.winner].name)}`;
-    overlay(`<h2>${title}</h2><p>${esc(s.endReason)}</p><p class="small-muted">Ходов: ${s.round}. Здоровье: ${s.players.map((m) => esc(m.name) + ' ' + m.hp).join(' · ')}</p>`,
+    overlay(`<h2>${title}</h2><p>${esc(s.endReason)}</p><p class="small-muted">Ходов: ${s.round}. Здоровье: ${s.players.map((m) => esc(m.name) + ' ' + m.hp).join(', ')}</p>`,
       [['Реванш', 'primary', startGame], ['В меню', 'ghost', () => show('screen-menu')], ['Посмотреть поле', 'ghost', null]]);
   }
   function showRules() {
