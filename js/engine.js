@@ -386,9 +386,14 @@
   }
 
   // Лестница холода. strong — сразу заморозить (Оковы).
-  function applyCold(state, mi, b, strong, out) {
+  // Статуя: замороженного мага добивает только мощный лёд (мощь ≥ statuePower); создание — любой.
+  function applyCold(state, mi, b, strong, out, p) {
     const s = b.statuses;
-    if (s.frozen) { makeStatue(state, mi, b, out); return; }
+    if (s.frozen) {
+      if (b !== state.players[mi] || (p || 0) >= RULES.statuePower) makeStatue(state, mi, b, out);
+      else out.push(`лёд держит (статуя — от мощи ${RULES.statuePower}+)`);
+      return;
+    }
     if (strong || s.chill || s.wet) {
       delete s.chill; delete s.wet; s.frozen = 2; // 2 — пропустит ход, 1 — ещё скован до своего следующего хода
       out.push(b === state.players[mi] ? 'заморожен' : `${b.name} заморожен`);
@@ -427,7 +432,7 @@
         break;
       case 'ice':
         dmg += 2;
-        if (riders) applyCold(state, mi, b, false, out);
+        if (riders) applyCold(state, mi, b, false, out, p);
         break;
       case 'storm':
         dmg += 2;
@@ -443,7 +448,7 @@
       case 'fire+storm': dmg += 3; pierce = true; break;
       case 'ice+water':
         dmg = Math.max(0, dmg - 1);
-        if (riders) applyCold(state, mi, b, true, out);
+        if (riders) applyCold(state, mi, b, true, out, p);
         break;
       case 'storm+water':
         dmg += 2;
@@ -455,21 +460,21 @@
         break;
       case 'ice+storm':
         dmg += 1; breakShield = true;
-        if (riders) applyCold(state, mi, b, false, out);
+        if (riders) applyCold(state, mi, b, false, out, p);
         break;
       case 'earth+ice':
-        dmg += 2; if (riders) applyCold(state, mi, b, false, out);
+        dmg += 2; if (riders) applyCold(state, mi, b, false, out, p);
         break;
       // ---- сплавы трёх стихий ----
       case 'earth+fire+water':                                                            // Гейзер
         dmg += 2; if (riders) { addStatus(m, 'blind', RULES.blindDuration); out.push('ослеплён'); }
         break;
       case 'earth+ice+water':                                                             // Ледник
-        if (riders) { applyCold(state, mi, b, true, out); if (!m.neutralized) { addStatus(m, 'mire', RULES.mireDuration); out.push('вязкость'); } }
+        if (riders) { applyCold(state, mi, b, true, out, p); if (!m.neutralized) { addStatus(m, 'mire', RULES.mireDuration); out.push('вязкость'); } }
         break;
       case 'fire+storm+water': dmg += 3; break;                                           // Паровой взрыв (+ гасит всё на пути)
       case 'ice+storm+water':                                                             // Ледяной шторм
-        dmg += 2; if (riders) applyCold(state, mi, b, true, out);
+        dmg += 2; if (riders) applyCold(state, mi, b, true, out, p);
         break;
     }
     if (m.neutralized) return;

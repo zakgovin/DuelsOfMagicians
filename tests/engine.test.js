@@ -250,13 +250,24 @@ test('пепел: Прозрение замешивает выгоревшие �
   assert(/замешан в колоду/.test(lastSpell(s)) || s.players[1].hand.length > 5, lastSpell(s));
 });
 
-test('заморожен — пропускает планирование; Лёд по скованному — статуя', () => {
-  const s = game();
+test('заморожен — пропускает планирование; слабый лёд держит, мощный (8+) — статуя', () => {
+  let s = game();
   s.players[1].statuses.frozen = 2;
   end(s);                                     // начало хода 2: правый пропускает
   assert(s.plans[1].skip, 'план пропущен');
-  plan(s, 0, 'x_frostbite', 0, 4, 1);         // угол E|S
+  plan(s, 0, 'x_frostbite', 0, 4, 1);         // угол E|S, узор из 3 — мощь 4
   plan(s, 0, 'n_end', 0, 5, 0);
+  plan(s, 0, 'f_plain', 1, 4, RIGHT);
+  end(s);
+  assert(!s.players[1].neutralized && /лёд держит/.test(lastSpell(s)), lastSpell(s));
+
+  s = game();
+  s.players[1].statuses.frozen = 2;
+  end(s);
+  plan(s, 0, 'x_frostbite', 0, 4, 1);         // узор из 5 — мощь 8
+  plan(s, 0, 'n_line', 0, 5, 0);
+  plan(s, 0, 'n_line', 0, 6, 0);
+  plan(s, 0, 'n_end', 0, 7, 0);
   plan(s, 0, 'f_plain', 1, 4, RIGHT);
   end(s);
   assert(s.players[1].neutralized, lastSpell(s));

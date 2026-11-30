@@ -25,14 +25,14 @@
 
           <div class="players">
             <div class="pcfg p0">
-              <label>Игрок 1 · снизу</label>
+              <label>Игрок 1 · слева</label>
               <input id="name-0" value="Маг Аметист" maxlength="20">
               <select id="class-0" aria-label="Класс игрока 1"></select>
               <select id="deck-0" aria-label="Колода игрока 1"></select>
               <button class="ghost small" data-build="0">Собрать колоду…</button>
             </div>
             <div class="pcfg p1">
-              <label id="label-1">ИИ · сверху</label>
+              <label id="label-1">ИИ · справа</label>
               <input id="name-1" value="Маг Янтарь" maxlength="20">
               <select id="class-1" aria-label="Класс игрока 2"></select>
               <select id="deck-1" aria-label="Колода игрока 2"></select>
@@ -99,14 +99,16 @@
       </header>
       <div class="game-body">
         <div class="arena">
-          <div class="mage-strip" id="mage-top"></div>
-          <div class="board-row">
+          <div class="mage-col left" id="mage-0"></div>
+          <div class="creature-line" id="line-0" aria-label="Линия созданий слева"></div>
+          <div class="center">
             <div id="zones" class="zones"></div>
             <div id="board" class="board"></div>
           </div>
-          <div class="mage-strip" id="mage-bottom"></div>
-          <div id="info" class="info">Выберите плетение в руке.</div>
+          <div class="creature-line" id="line-1" aria-label="Линия созданий справа"></div>
+          <div class="mage-col right" id="mage-1"></div>
         </div>
+        <div id="info" class="info">Выберите плетение в руке.</div>
         <aside class="log-panel">
           <h3>Хроника</h3>
           <div id="log" class="log"></div>
@@ -117,7 +119,8 @@
         <div class="hand-actions">
           <button id="btn-ability" class="ghost ability"></button>
           <button id="btn-rotate" class="ghost" title="Повернуть (R / правый клик)">⟳ Повернуть</button>
-          <button id="btn-pass" class="ghost">Пас</button>
+          <button id="btn-undo" class="ghost" title="Отменить последнее запланированное (Backspace)">↶ Отменить</button>
+          <button id="btn-end" class="primary">Завершить ход</button>
         </div>
       </footer>
     </section>
