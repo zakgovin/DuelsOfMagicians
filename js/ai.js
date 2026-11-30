@@ -25,6 +25,7 @@
     if (m.statuses.mire) v -= 1.5 * m.statuses.mire;
     if (m.statuses.blind) v -= 2;
     if (m.statuses.armor) v += 1.5 * m.statuses.armor;
+    if (m.creature && m.creature.kind === 'earth') v += 6; // голем — постоянная броня
     v += Math.min(m.ash.length, 10) * 0.05; // пепел — запас для Прозрения
     return v;
   }

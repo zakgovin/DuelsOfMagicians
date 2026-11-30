@@ -232,6 +232,23 @@ test('Буревестник: Ливень делает мокрыми обои�
   assert(s.players[0].statuses.wet && s.players[1].statuses.wet);
 });
 
+test('голем даёт хозяину броню, но рассыпается от Льда', () => {
+  const s = game();
+  s.players[1].creature = { kind: 'earth', name: 'Голем', glyph: '', hp: 10, maxHp: 10, statuses: {} };
+  place(s, 'a_strike_l', 5, 8, 0);
+  pass(s);
+  place(s, 'f_plain', 5, 7, UP);       // удар 2 − броня голема 4 → 0
+  assert.strictEqual(s.players[1].creature.hp, 10);
+  assert.strictEqual(hp(s, 1), MAX);
+  const t = game();
+  t.players[1].creature = { kind: 'earth', name: 'Голем', glyph: '', hp: 10, maxHp: 10, statuses: {} };
+  place(t, 'x_frostbite', 0, 8, 3);
+  pass(t);
+  place(t, 'f_plain', 0, 7, UP);       // Лёд: голем рассыпается, удар проходит в мага
+  assert.strictEqual(t.players[1].creature, null);
+  assert(hp(t, 1) < MAX);
+});
+
 test('броня гасит Искру Пироманта, а шипы ранят его', () => {
   const s = E.createGame({ decks: [D.PRESET_DECKS.pyro.cards, D.PRESET_DECKS.keeper.cards],
     players: [{ name: 'П', cls: 'pyro' }, { name: 'Х', cls: 'keeper' }], seed: 1, first: 0 });

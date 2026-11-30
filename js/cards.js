@@ -195,7 +195,7 @@
     },
     cryo: {
       name: 'Криомант', archetype: 'Контроль', glyph: '❄',
-      ability: { id: 'chill', name: 'Стужа', cost: 3, desc: 'раскалывает броню; Озноб противнику; мокрого — замораживает (пропуск хода); уже озябшему или замороженному — 1 урона' },
+      ability: { id: 'chill', name: 'Стужа', cost: 2, desc: 'раскалывает броню; Озноб противнику; мокрого — замораживает (пропуск хода); уже озябшему или замороженному — 1 урона' },
     },
     chrono: {
       name: 'Хрономант', archetype: 'Контроль', glyph: '⏳',
@@ -239,11 +239,11 @@
     },
     cryo: {
       name: 'Криомант', archetype: 'Контроль', desc: 'оковы, ледяной страж, добор и статуя',
-      cards: deck({ f_plain: 4, f_ice: 4, x_icewater: 2, x_frostbite: 4, x_glacier: 3, e_ice_l: 3, e_water_l: 2, a_strike_l: 4, a_strike_c: 2, x_iceguard: 1, a_insight_e: 3, a_channel_e: 1, e_ice_e: 2, n_end: 3, n_corner: 2 }),
+      cards: deck({ f_plain: 4, f_ice: 3, x_icewater: 2, x_frostbite: 4, x_glacier: 2, e_ice_l: 2, a_strike_l: 4, a_strike_c: 4, a_strike_e: 3, a_strike_t: 1, x_iceguard: 1, a_insight_e: 3, n_end: 3, n_corner: 2, e_ice_e: 2 }),
     },
     keeper: {
       name: 'Хранитель', archetype: 'Баланс', desc: 'каменный кулак, голем, щиты и лечение',
-      cards: deck({ f_plain: 4, f_earth: 3, x_earthfist: 4, x_stonescale: 4, a_strike_t: 2, x_golem: 2, a_strike_l: 4, a_strike_c: 3, e_earth_c: 2, e_earth_e: 2, e_earth_l: 2, n_line: 2, n_end: 4, a_strike_e: 2 }),
+      cards: deck({ f_plain: 4, f_earth: 3, x_earthfist: 4, x_stonescale: 3, a_strike_t: 2, x_golem: 4, a_strike_l: 4, a_strike_c: 3, e_earth_c: 2, e_earth_e: 2, e_earth_l: 1, n_line: 2, n_end: 4, a_strike_e: 2 }),
     },
     chrono: {
       name: 'Хрономант', archetype: 'Контроль', desc: 'отсрочка, откат, Веер и Звезда, добор и мана',

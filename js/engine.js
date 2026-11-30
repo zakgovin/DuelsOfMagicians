@@ -22,7 +22,7 @@
     water: { name: 'Ундина', glyph: '🧜', bonusHp: 0, ability: '+1 здоровья хозяину в начале хода' },
     ice:   { name: 'Ледяной страж', glyph: '🧊', bonusHp: 3, ability: '+3 здоровья; в начале хода хозяина накладывает Озноб на противника без холода' },
     storm: { name: 'Искровик', glyph: '✨', bonusHp: 0, ability: '1 урона противнику (2 — мокрому)' },
-    earth: { name: 'Голем', glyph: '🗿', bonusHp: 4, ability: '+4 здоровья; в начале хода хозяина +1 к щиту хозяина и 1 урона противнику' },
+    earth: { name: 'Голем', glyph: '🗿', bonusHp: 4, ability: 'пока жив — хозяин в броне (−4 с каждого удара, шипы); в начале хода хозяина +1 к щиту и 1 урона противнику; рассыпается от Льда, Времени и удара мощью 8+' },
   };
 
   const STATUS_NAMES = {
@@ -321,7 +321,9 @@
     if (amount <= 0) return;
     let left = amount;
     // Броня срезает каждый удар на фиксированную величину — сильна против частых мелких ударов
-    if (m.statuses.armor && !(opts && opts.pierce)) {
+    // броня: статус или живой голем (каменный страж)
+    const golemGuard = m.creature && m.creature.kind === 'earth';
+    if ((m.statuses.armor || golemGuard) && !(opts && opts.pierce)) {
       const cut = Math.min(left, RULES.armorPerHit);
       left -= cut;
       out.push(`броня −${cut}`);
@@ -367,6 +369,11 @@
   // Удар/чары стихией по магу mi. dmgOn=false для чар без действия (только эффекты).
   function applyHit(state, r, mi, p, dmgOn, out) {
     const m = state.players[mi];
+    // Голем рассыпается от Льда, Времени и мощного удара — слабость баланса перед контролем
+    if (m.creature && m.creature.kind === 'earth' && (r.essIds.includes('ice') || r.timeIds.length || p >= RULES.armorBreakPower)) {
+      out.push(`${m.creature.name} рассыпается`);
+      m.creature = null;
+    }
     const b = bearerOf(m);
     const s = b.statuses;
     const riders = r.S >= RULES.minStatusSize;
