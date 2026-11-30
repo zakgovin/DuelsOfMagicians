@@ -223,12 +223,6 @@
     const d = focusDir(tile.conns);
     switch (comp) {
       case 'focus': return d ? [vec(d.dx, d.dy)] : [];
-      case 'fan': {
-        if (!d) return [];
-        // по стрелке и две диагонали вперёд
-        return [vec(d.dx, d.dy), vec(d.dx - d.dy, d.dy + d.dx), vec(d.dx + d.dy, d.dy - d.dx)];
-      }
-      case 'nova': return [vec(0, -1), vec(1, 0), vec(0, 1), vec(-1, 0)];
       case 'seek': return [closer === 1 ? LEFT : RIGHT]; // в противника замкнувшего
     }
     return [];

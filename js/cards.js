@@ -69,8 +69,6 @@
     earth:  { kind: 'essence', name: 'Земля', glyph: '⛰', desc: '+2 урона, сквозь щит' },
     // Пространство — куда летит (только на концевых плетениях)
     focus:  { kind: 'space', name: 'Фокус', glyph: '➤', desc: 'один луч по стрелке' },
-    fan:    { kind: 'space', name: 'Веер', glyph: '⋔', desc: 'три луча: по стрелке и две диагонали' },
-    nova:   { kind: 'space', name: 'Звезда', glyph: '✳', desc: 'лучи во все четыре стороны' },
     seek:   { kind: 'space', name: 'Гончая', glyph: '◎', desc: 'луч в противника того, кто замкнул узор' },
     // Время — когда сработает
     delay:  { kind: 'time', name: 'Отсрочка', glyph: '⏳', desc: 'сработает через 2 раунда, мощь ×1.5' },
@@ -110,8 +108,6 @@
   const CARDS = [
     // Пространство (фокусы)
     c('f_plain',  'Фокус',             'END', ['focus'], 1),
-    c('f_fan',    'Веер',              'END', ['fan'], 2),
-    c('f_nova',   'Звезда',            'END', ['nova'], 2),
     c('f_seek',   'Гончая',            'END', ['seek'], 2),
     c('f_fire',   'Огненное жало',     'END', ['focus', 'fire'], 2),
     c('f_water',  'Струя',             'END', ['focus', 'water'], 2),
@@ -216,7 +212,7 @@
     storm: ['f_storm', 'e_storm_l', 'e_storm_c', 'x_shock', 'x_stormdart', 'x_sparkler', 'x_waterwhip', 'x_tidewall', 'x_waterveil', 'f_water', 'x_spring'],
     keeper: ['f_earth', 'e_earth_l', 'e_earth_c', 'e_earth_e', 'x_earthfist', 'x_stoneskin', 'x_stonescale', 'x_golem', 'x_spring'],
     cryo: ['f_ice', 'e_ice_l', 'e_ice_c', 'e_ice_e', 'x_frostbite', 'x_icewater', 'x_iceguard', 'x_glacier', 'a_insight_l', 'a_insight_c', 'a_insight_e'],
-    chrono: ['t_delay_l', 't_delay_c', 't_past_c', 'x_delaystrike', 'f_fan', 'f_nova', 'f_seek', 'x_deepsight', 'a_insight_l', 'a_insight_c', 'a_insight_e', 'e_storm_l', 'e_storm_c', 'x_stormdart'],
+    chrono: ['t_delay_l', 't_delay_c', 't_past_c', 'x_delaystrike', 'f_seek', 'x_deepsight', 'a_insight_l', 'a_insight_c', 'a_insight_e', 'e_storm_l', 'e_storm_c', 'x_stormdart'],
   };
   for (const card of CARDS) card.classes = [];
   for (const [cls, ids] of Object.entries(CARD_CLASSES)) for (const id of ids) {
@@ -253,8 +249,8 @@
       cards: deck({ f_plain: 4, f_earth: 3, x_earthfist: 4, x_stonescale: 3, a_strike_t: 2, x_golem: 4, a_strike_l: 4, a_strike_c: 3, e_earth_c: 2, e_earth_e: 2, e_earth_l: 1, n_line: 2, n_end: 4, a_strike_e: 2 }),
     },
     chrono: {
-      name: 'Хрономант', archetype: 'Контроль', desc: 'отсрочка, откат, Веер и Звезда, добор и мана',
-      cards: deck({ f_plain: 4, f_seek: 3, f_fan: 2, x_delaystrike: 4, t_delay_l: 2, t_past_c: 3, a_strike_l: 4, a_strike_c: 3, e_storm_l: 3, e_water_l: 2, x_deepsight: 1, a_insight_e: 4, n_end: 3, x_stormdart: 2 }),
+      name: 'Хрономант', archetype: 'Контроль', desc: 'отсрочка, откат, Гончая, добор и распутывание',
+      cards: deck({ f_plain: 4, f_seek: 4, f_strike: 1, x_delaystrike: 4, t_delay_l: 2, t_past_c: 3, a_strike_l: 4, a_strike_c: 3, e_storm_l: 3, e_water_l: 2, x_deepsight: 1, a_insight_e: 4, n_end: 3, x_stormdart: 2 }),
     },
   };
 

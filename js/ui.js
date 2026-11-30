@@ -48,8 +48,6 @@
     let arrow = '';
     const fd = space ? E.focusDir(conns) : null;
     if (space === 'focus' && fd) arrow = head(ROT_DEG[fd.bit]);
-    else if (space === 'fan' && fd) arrow = head(ROT_DEG[fd.bit]) + head(ROT_DEG[fd.bit] - 45, true) + head(ROT_DEG[fd.bit] + 45, true);
-    else if (space === 'nova') arrow = [0, 90, 180, 270].map((d) => head(d, true)).join('');
     const ring = shown.length ? compColor(shown[0]) : space ? '#ffd479' : col;
     const ring2 = shown[1] ? compColor(shown[1]) : ring;
     const g = (cid, x, fs) => `<text x="${x}" y="53" font-size="${fs}" fill="${burnt ? '#777' : compColor(cid)}" text-anchor="middle" dominant-baseline="middle">${COMPONENTS[cid].glyph}</text>`;
@@ -629,12 +627,21 @@
     }
   }
 
-  // Фокус по умолчанию смотрит на противника: левый стреляет вправо, правый — влево
+  // Поворот по умолчанию — горизонтально, по линии «свой край → противник»:
+  // фокус смотрит на противника, у остальных связи — влево-вправо,
+  // а у концевых плетений связь смотрит к противнику (они хвост узора), у Пространства — к себе (голова узора).
   function defaultRotation(card, who) {
-    if (!card.comps.includes('focus') && !card.comps.includes('fan')) return 0;
-    const want = who === 1 ? 8 : 2;
-    for (let r = 0; r < 4; r++) { const d = E.focusDir(E.rotateMask(card.conns, r)); if (d && d.bit === want) return r; }
-    return 0;
+    const toward = who === 1 ? 8 : 2, back = who === 1 ? 2 : 8;
+    const isSpace = card.comps.some((c) => COMPONENTS[c].kind === 'space');
+    let best = 0, bestScore = -1;
+    for (const r of E.uniqueRotations(card.conns)) {
+      const m = E.rotateMask(card.conns, r);
+      let score = popcount(m & 10) * 4;
+      if (m & (isSpace ? back : toward)) score += 2;
+      if (m & 4) score += 1; // при прочих равных — вниз (стабильный выбор)
+      if (score > bestScore) { bestScore = score; best = r; }
+    }
+    return best;
   }
 
   function renderLog() {
@@ -653,7 +660,7 @@
     for (const a of r.actionIds) parts.push(`${COMPONENTS[a].glyph} ${COMPONENTS[a].name}${r.actions[a] > 1 ? ' ×' + r.actions[a] : ''}`);
     for (const e of Object.keys(r.rawEssences).sort()) parts.push(`${COMPONENTS[e].glyph} ${COMPONENTS[e].name}${r.rawEssences[e] > 1 ? ' ×' + r.rawEssences[e] : ''}`);
     for (const nz of r.neutralized) parts.push(`<span class="bad">${COMPONENTS[nz.a].glyph}↔${COMPONENTS[nz.b].glyph} гасят друг друга${nz.n > 1 ? ' ×' + nz.n : ''}</span>`);
-    const SPACE_TXT = { focus: 'фокус', fan: 'веер', nova: 'звезда', seek: 'гончая' };
+    const SPACE_TXT = { focus: 'фокус', seek: 'гончая' };
     for (const sp of r.spaceIds) {
       const arrows = r.beams.filter((b) => b.comp === sp).map((b) => b.dir.arrow).join('');
       parts.push(`${COMPONENTS[sp].glyph} ${SPACE_TXT[sp]} ${arrows}${sp === 'seek' ? ' (в противника замкнувшего)' : ''}`);
@@ -776,7 +783,7 @@
       <h3>Линия созданий</h3>
       <p>Между магом и полем — линия созданий (до ${RULES.maxCreatures}). Все заклинания, направленные в мага, сначала ловит <b>первое</b> создание: кто призван первым, тот и ловит. Создание с <b>самопожертвованием</b> (Ледяной страж) встаёт в начало линии. Урон сверх здоровья создания проходит в мага, только если мощь луча не меньше ${RULES.overflowPower} (огненный шторм пробьёт, огненная стрела — нет). Нет созданий — весь удар в мага.</p>
       <h3>Пространство — куда летит</h3>
-      <p>Направление задают концевые плетения Пространства. <b>➤ Фокус</b> — один луч по стрелке. <b>⋔ Веер</b> — по стрелке и две диагонали. <b>✳ Звезда</b> — во все четыре стороны. <b>◎ Гончая</b> — в противника того, кто замкнул узор. Луч ушёл за левый край — попал в левого мага, за правый — в правого, вверх или вниз — мимо. Важно направление, а не автор. Без Пространства узор рассеивается. Мощь делится поровну между лучами.</p>
+      <p>Направление задают концевые плетения Пространства. <b>➤ Фокус</b> — луч по стрелке. <b>◎ Гончая</b> — в противника того, кто замкнул узор. Луч ушёл за левый край — попал в левого мага, за правый — в правого, вверх или вниз — мимо. Важно направление, а не автор. Без Пространства узор рассеивается. Мощь делится поровну между лучами.</p>
       <p>Луч проходит сквозь плетения и <b>гасит</b> их — до половины своей мощи, начиная с ближних. Если чужой узор лишился последних открытых связей, он срабатывает — <b>цепная реакция</b>.</p>
       <h3>Время — когда сработает</h3>
       <p>Без Времени — в конце хода. <b>⏳ Отсрочка</b>: узор заряжается и срабатывает в начале хода через ${RULES.delayRounds}, с мощью ×${RULES.delayPowerMul}; если луч погасит его плетение — развеется. <b>⟲ Откат</b>: цель сначала возвращается в состояние ${RULES.pastRounds} хода назад, потом получает эффект. Сочетаются.</p>
