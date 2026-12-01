@@ -5,7 +5,7 @@
   'use strict';
 
   const DATA = (typeof module !== 'undefined' && module.exports) ? require('./cards.js') : root.DOM_DATA;
-  const { RULES, COMPONENTS, CARD_BY_ID, CLASSES, elementInfo } = DATA;
+  const { RULES, COMPONENTS, CARD_BY_ID, CLASSES, elementInfo, LINK_IDS, isLink } = DATA;
 
   const DIRS = [
     { bit: 1, dx: 0, dy: -1, opp: 4, arrow: '↑' },
@@ -68,15 +68,29 @@
   }
 
   // ---------- Создание партии ----------
-  function newMage(name, deckIds, ai, cls) {
-    return {
+  // grimoire — гримуар мага: [{ cardId, charges }] (заряды на старте = максимум)
+  function newMage(name, grimoire, ai, cls) {
+    const m = {
       name, ai: !!ai, cls: cls || null,
       hp: RULES.maxHp, shield: 0, mana: RULES.startMana,
       statuses: {}, creatures: [], // линия созданий: первый в массиве ловит удары первым
-      deck: deckIds.slice(), hand: [], ash: [], // ash — «пепел»: выгоревшие и разрушенные плетения владельца
+      grimoire: grimoire.map((e) => ({ cardId: e.cardId, max: e.charges, charges: e.charges })),
+      recharge: [], // заряды, которые вернутся: { cardId, round }
+      hand: [],     // доступно сейчас: каждое плетение гримуара столько раз, сколько у него зарядов, + связующие
       neutralized: false,
     };
+    rebuildHand(m);
+    return m;
   }
+  // Что маг может выложить сейчас: заряженные плетения гримуара и связующие (они есть всегда)
+  function rebuildHand(m) {
+    m.hand = [];
+    for (const g of m.grimoire) for (let i = 0; i < g.charges; i++) m.hand.push(g.cardId);
+    for (const id of LINK_IDS) m.hand.push(id);
+  }
+  const entryOf = (m, cid) => m.grimoire.find((g) => g.cardId === cid);
+  // Вернуть заряд (не больше максимума)
+  function giveCharge(m, cid) { const g = entryOf(m, cid); if (g && g.charges < g.max) g.charges++; }
   const emptyPlan = () => ({ tiles: [], ability: null, ready: false, skip: false });
 
   function createGame(opts) {
@@ -86,8 +100,8 @@
       h: RULES.height,
       board: Array.from({ length: RULES.width * RULES.height }, () => null),
       players: [
-        newMage(opts.players[0].name, opts.decks[0], opts.players[0].ai, opts.players[0].cls),
-        newMage(opts.players[1].name, opts.decks[1], opts.players[1].ai, opts.players[1].cls),
+        newMage(opts.players[0].name, opts.grimoires[0], opts.players[0].ai, opts.players[0].cls),
+        newMage(opts.players[1].name, opts.grimoires[1], opts.players[1].ai, opts.players[1].cls),
       ],
       round: 1,
       initiative: 0,      // чьи заклинания срабатывают первыми в этом ходу (чередуется)
@@ -104,10 +118,6 @@
       pending: [],        // отсроченные заклинания: { ids, who, fireRound }
       history: [],        // снимки магов на начало каждого хода (для Отката)
     };
-    for (const p of state.players) {
-      shuffle(state, p.deck);
-      draw(p, RULES.handSize);
-    }
     state.initiative = opts.first != null ? opts.first : (rand(state) < 0.5 ? 0 : 1);
     state.history.push({ round: 0, mages: snapshotMages(state) });
     log(state, `Дуэль начинается. Ход 1. Инициатива: ${state.players[state.initiative].name}.`, 'sys');
@@ -120,9 +130,6 @@
     if (state.log.length > 400) state.log.shift();
   }
 
-  function draw(p, n) {
-    for (let i = 0; i < n && p.deck.length; i++) p.hand.push(p.deck.pop());
-  }
 
   // ---------- Поле ----------
   const idx = (s, x, y) => y * s.w + x;
@@ -569,15 +576,15 @@
     if (r.essences.life) { addStatus(m, 'regen', RULES.regenDuration); out.push(`рост ${RULES.regenDuration} хода`); }
   }
 
-  // Прозрение: пепел замешивается в колоду, цель добирает плетения (рука — не больше maxHand)
+  // Прозрение: цель досрочно восстанавливает израсходованные заряды (сначала самые дорогие плетения)
   function applyInsight(state, r, mi, p, out) {
     const m = state.players[mi];
     const want = 1 + Math.floor(p / 3) + r.essIds.length;
+    m.recharge.sort((a, b) => CARD_BY_ID[b.cardId].cost - CARD_BY_ID[a.cardId].cost);
     let n = 0;
-    const recycled = m.ash.length;
-    if (recycled) m.deck = shuffle(state, m.deck.concat(m.ash.splice(0)));
-    while (n < want && m.hand.length < RULES.maxHand && m.deck.length) { m.hand.push(m.deck.pop()); n++; }
-    out.push((n ? `добирает плетений: ${n}` : 'добрать нечего') + (recycled ? ` (пепел — ${recycled} плетений — замешан в колоду)` : ''));
+    while (n < want && m.recharge.length) { giveCharge(m, m.recharge.shift().cardId); n++; }
+    rebuildHand(m);
+    out.push(n ? `восстановлено зарядов: ${n}` : 'восстанавливать нечего');
   }
 
   // Подпитка: цель восстанавливает ману (не выше потолка)
@@ -646,9 +653,13 @@
       }
       return;
     }
-    const lost = Math.min(m.mana, p);
-    m.mana -= lost;
-    out.push(`искушение: −${lost} маны`);
+    // Искушение: цель теряет заряд самого дорогого заряженного плетения (он вернётся как обычно)
+    const g = m.grimoire.filter((x) => x.charges > 0).sort((a, b) => CARD_BY_ID[b.cardId].cost - CARD_BY_ID[a.cardId].cost)[0];
+    if (!g) { out.push('искушение: соблазнить нечем'); return; }
+    g.charges--;
+    m.recharge.push({ cardId: g.cardId, round: state.round + RULES.rechargeRounds });
+    rebuildHand(m);
+    out.push(`искушение: «${CARD_BY_ID[g.cardId].name}» теряет заряд`);
   }
   // Зеркало на себя / Захват на противника
   function applyReflect(state, r, mi, p, self, out) {
@@ -656,41 +667,40 @@
     if (self) { addStatus(m, 'mirror', RULES.mirrorDuration); out.push('Зеркало: следующее вредное заклинание уйдёт в противника'); }
     else { addStatus(m, 'snare', RULES.snareDuration); out.push('Захват: его следующее полезное заклинание достанется противнику'); }
   }
-  // Прорицание: верхние плетения колоды откладываются для выбора (одно — в руку, остальные — под низ)
+  // Прорицание: цель выбирает одно из израсходованных плетений — его заряд вернётся сразу
   function applyDivine(state, r, mi, p, out) {
     const m = state.players[mi];
-    if (m.prophecy && m.prophecy.length) m.deck.unshift(...m.prophecy);
-    const n = Math.min(m.deck.length, RULES.prophecyBase + Math.floor(p / 3));
-    m.prophecy = [];
-    for (let i = 0; i < n; i++) m.prophecy.push(m.deck.pop());
-    out.push(n ? `прорицание: выбирает одно из ${n} плетений` : 'прорицать нечего');
+    const ids = [...new Set(m.recharge.map((x) => x.cardId))].sort((a, b) => CARD_BY_ID[b].cost - CARD_BY_ID[a].cost);
+    m.prophecy = ids.slice(0, RULES.prophecyBase + Math.floor(p / 3));
+    out.push(m.prophecy.length ? `прорицание: вернёт заряд одного из ${m.prophecy.length} плетений` : 'прорицание: возвращать нечего');
+    if (!m.prophecy.length) m.prophecy = null;
   }
   function applyForesee(state, r, mi, p, out) {
     addStatus(state.players[mi], 'foresight', RULES.foresightDuration);
     out.push('в следующий ход увидит одно плетение из плана противника');
   }
-  // Выбор по Прорицанию: index — какое из отложенных плетений взять в руку
+  // Выбор по Прорицанию: index — заряд какого из предложенных плетений вернуть
   function chooseProphecy(state, pi, index) {
     const m = state.players[pi];
     if (!m.prophecy || !m.prophecy.length) return false;
-    const i = Math.max(0, Math.min(m.prophecy.length - 1, index | 0));
-    const [pick] = m.prophecy.splice(i, 1);
-    if (m.hand.length < RULES.maxHand) m.hand.push(pick); else m.deck.unshift(pick);
-    m.deck.unshift(...m.prophecy);
+    const cid = m.prophecy[Math.max(0, Math.min(m.prophecy.length - 1, index | 0))];
+    const k = m.recharge.findIndex((x) => x.cardId === cid);
+    if (k >= 0) { m.recharge.splice(k, 1); giveCharge(m, cid); rebuildHand(m); }
     m.prophecy = null;
     return true;
   }
+
 
   // Погасить плетение: оно выгорает и остаётся на поле неактивным
   function extinguish(state, t) {
     toAsh(state, t);
     t.burnt = true; t.charge = null;
   }
-  // Плетение уходит в «пепел» владельца (один раз)
+  // Плетение выгорело (один раз): заряд его вида вернётся владельцу через rechargeRounds ходов
   function toAsh(state, t) {
     if (t.ashed) return;
     t.ashed = true;
-    state.players[t.owner].ash.push(t.cardId);
+    if (t.charged) state.players[t.owner].recharge.push({ cardId: t.cardId, round: state.round + RULES.rechargeRounds });
   }
 
   // Луч гасит чужие для узора плетения на своём пути. Возвращает { burnt, touched: [[x,y]...] }
@@ -705,10 +715,8 @@
       if (r.revive) {
         // Возврат: выгоревшее плетение оживает и становится плетением замкнувшего
         if (!t.burnt) continue;
-        const ash = state.players[t.owner].ash;
-        const ai = ash.lastIndexOf(t.cardId);
-        if (ai >= 0) ash.splice(ai, 1);
-        t.burnt = false; t.ashed = false; t.owner = r.closer;
+        // заряд прежнего владельца возвращается как обычно; ожившее плетение — без заряда
+        t.burnt = false; t.ashed = false; t.charged = false; t.owner = r.closer;
         res.revived = (res.revived || 0) + 1; budget--; res.touched.push([x, y]);
         continue;
       }
@@ -1022,9 +1030,11 @@
     const conns = rotateMask(card.conns, rot || 0);
     const cost = placeCost(state, pi, cid, x);
     if (!canAfford(p, cost.total) || !canPlace(state, x, y, conns, pi)) return false;
-    p.hand.splice(handIndex, 1);
+    // заряд тратится сразу; связующие зарядов не требуют
+    const g = !isLink(cid) && entryOf(p, cid);
+    if (g && g.charges > 0) { g.charges--; rebuildHand(p); } else if (!isLink(cid)) p.hand.splice(handIndex, 1);
     const paid = pay(p, cost.total);
-    plan.tiles.push({ id: state.nextTileId++, cardId: cid, owner: pi, x, y, conns, rot: rot || 0, burnt: false, planned: true, paid });
+    plan.tiles.push({ id: state.nextTileId++, cardId: cid, owner: pi, x, y, conns, rot: rot || 0, burnt: false, planned: true, paid, charged: !!g });
     plan.lastWasAbility = false;
     return true;
   }
@@ -1046,7 +1056,8 @@
       return false;
     }
     p.mana += t.paid.mana; p.hp += t.paid.hp;
-    p.hand.push(t.cardId);
+    if (t.charged) { const g = entryOf(p, t.cardId); if (g) g.charges++; rebuildHand(p); }
+    else if (!isLink(t.cardId)) p.hand.push(t.cardId);
     return true;
   }
 
@@ -1161,13 +1172,22 @@
     state.history.push({ round: state.round, mages: snapshotMages(state) });
     if (state.history.length > 16) state.history.shift();
     for (const pi of [0, 1]) tickMage(state, pi);
+    // Истощение: после fatigueStart-го хода оба мага теряют 1, 2, 3… здоровья
+    if (state.round > RULES.fatigueStart) {
+      const d = state.round - RULES.fatigueStart;
+      for (const m of state.players) m.hp -= d;
+      log(state, `Истощение: оба мага теряют ${d} здоровья.`, 'tick');
+    }
     if (checkEnd(state)) return;
     for (const pi of [state.initiative, opp(state.initiative)]) firePending(state, pi);
     if (checkEnd(state)) return;
     for (const pi of [0, 1]) {
       const m = state.players[pi];
       m.mana = Math.min(RULES.maxMana, m.mana + RULES.manaPerTurn);
-      if (m.hand.length < RULES.handSize) draw(m, RULES.handSize - m.hand.length);
+      // заряды, чей срок настал, возвращаются в гримуар
+      const due = m.recharge.filter((x) => x.round <= state.round);
+      if (due.length) { m.recharge = m.recharge.filter((x) => x.round > state.round); for (const x of due) giveCharge(m, x.cardId); }
+      rebuildHand(m);
       // Заморозка: ход пропускается (2 → 1), и до следующего хода маг остаётся скованным —
       // окно, в которое Лёд превращает его в статую
       if (m.statuses.frozen === 1) delete m.statuses.frozen;
@@ -1329,7 +1349,7 @@
     createGame, planMoves, planPlace, planUndo, planAbility, planReady, resolveRound,
     canUseAbility, abilityOf, abilityTargets, canPlace, rotateMask, uniqueRotations, placeCost, zoneSurcharge, colDistance,
     groupOf, openEnds, activeGroups, analyze, forecast, rewindSnapshot, canAfford, paySplit, clone, previewPlacement,
-    isExhausted, focusDir, viewBoard, viewState, cell, idx, chooseProphecy, pathBudget, isBend, CREATURE_BY_ESSENCE,
+    isExhausted, focusDir, viewBoard, viewState, cell, idx, chooseProphecy, rebuildHand, pathBudget, isBend, CREATURE_BY_ESSENCE,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DOM_ENGINE = api;

@@ -1,5 +1,5 @@
 // Запуск: node tests/engine.test.js
-// v1.0: игрок 0 — слева, игрок 1 — справа; ходы одновременные; пять магических школ.
+// v1.1: игрок 0 — слева, игрок 1 — справа; ходы одновременные; пять магических школ; гримуары с зарядами.
 'use strict';
 const assert = require('assert');
 const D = require('../js/cards.js');
@@ -25,7 +25,7 @@ const H = 1;
 function game(_, cls) {
   cls = cls || ['elemental', 'druid'];
   return E.createGame({
-    decks: [D.PRESET_DECKS[D.defaultDeck(cls[0])].cards, D.PRESET_DECKS[D.defaultDeck(cls[1])].cards],
+    grimoires: [D.PRESET_GRIMOIRES[D.defaultGrimoire(cls[0])].entries, D.PRESET_GRIMOIRES[D.defaultGrimoire(cls[1])].entries],
     players: [{ name: 'Лев', cls: cls[0] }, { name: 'Прав', cls: cls[1] }], seed: 42, first: 0,
   });
 }
@@ -42,18 +42,20 @@ function end(s) { for (const pi of [0, 1]) if (!s.plans[pi].ready) E.planReady(s
 const hp = (s, i) => s.players[i].hp;
 const lastSpell = (s) => (s.log.filter((l) => l.kind === 'spell').pop() || {}).text || '';
 
-console.log('Engine v1.0');
+console.log('Engine v1.1');
 
-test('готовые колоды полные, только свои и нейтральные плетения', () => {
-  for (const [key, deck] of Object.entries(D.PRESET_DECKS)) {
-    assert.strictEqual(deck.cards.length, D.RULES.deckSize, key);
-    for (const id of deck.cards) assert(D.cardAllowed(D.CARD_BY_ID[id], deck.cls), `${id} не для ${deck.cls}`);
+test('готовые гримуары: в бюджете нитей, не больше 12 видов, только свои и нейтральные плетения', () => {
+  for (const [key, g] of Object.entries(D.PRESET_GRIMOIRES)) {
+    assert.strictEqual(D.grimoireError(g.entries, g.cls), null, key);
+    assert(D.threadCost(g.entries) <= D.RULES.threadBudget, key);
   }
   for (const cls of Object.keys(D.CLASSES)) {
-    assert.strictEqual(Object.values(D.PRESET_DECKS).filter((d) => d.cls === cls).length, 3, `три колоды у ${cls}`);
-    assert(D.defaultDeck(cls), cls);
+    assert.strictEqual(Object.values(D.PRESET_GRIMOIRES).filter((g) => g.cls === cls).length, 3, `три гримуара у ${cls}`);
+    assert(D.defaultGrimoire(cls), cls);
   }
   assert(!D.CARDS.some((c) => c.comps.includes('heal') && c.classes.includes('elemental')), 'у Элементалиста нет лечения');
+  assert(D.grimoireError([{ cardId: 'x_firedart', charges: 5 }], 'elemental'), 'больше 4 зарядов нельзя');
+  assert(D.grimoireError([{ cardId: 'x_wolf', charges: 1 }], 'elemental'), 'чужое плетение нельзя');
 });
 
 test('доплата за дальность — по колонкам от своего края: 3 бесплатно, дальше +1', () => {
@@ -104,20 +106,31 @@ test('столкновение: оба поставили в одну клетк
   assert(s.log.some((l) => /Столкновение/.test(l.text)));
 });
 
-test('за ход можно выложить всю руку; в начале хода рука добирается до 5', () => {
+test('заряды: тратятся при выкладке, возвращаются через 2 хода после выгорания; связующие всегда есть', () => {
   const s = game();
   const p = s.players[0];
   p.mana = 99;
-  const n = p.hand.length;
-  let placed = 0;
-  for (let i = 0; i < n; i++) {
-    const mv = E.planMoves(s, 0).find((m) => E.colDistance(s, 0, m.x) <= 2);
-    if (mv && E.planPlace(s, 0, mv.handIndex, mv.x, mv.y, mv.rot)) placed++;
-  }
-  assert.strictEqual(placed, n);
-  assert.strictEqual(p.hand.length, 0);
+  const g = p.grimoire.find((e) => e.cardId === 'f_plain');
+  const max = g.max;
+  assert(E.planPlace(s, 0, p.hand.indexOf('f_plain'), 0, 4, RIGHT));
+  assert.strictEqual(g.charges, max - 1);
+  // связующие не кончаются
+  for (let i = 0; i < 3; i++) assert(E.planPlace(s, 0, p.hand.indexOf('n_line'), 4 + i * 2, 0, 0));
+  assert(p.hand.includes('n_line'));
+  end(s);                               // фокус в одиночку замкнут сразу — выгорает в ходу 1
+  assert(E.cell(s, 0, 4).burnt);
+  assert.strictEqual(g.charges, max - 1, 'ход 2: ещё перезаряжается');
   end(s);
-  assert.strictEqual(p.hand.length, D.RULES.handSize);
+  assert.strictEqual(g.charges, max, 'ход 3: заряд вернулся');
+});
+
+test('истощение: после 12-го хода оба теряют 1, 2, 3… здоровья', () => {
+  const s = game();
+  s.round = D.RULES.fatigueStart;
+  end(s);
+  assert.strictEqual(hp(s, 0), MAX - 1);
+  end(s);
+  assert.strictEqual(hp(s, 0), MAX - 3);
 });
 
 test('отмена плана возвращает плетение и ману', () => {
@@ -266,17 +279,16 @@ test('противоположности гасят друг друга; три 
   assert.strictEqual(r.kind, 'unstable');
 });
 
-test('пепел: Прозрение замешивает выгоревшие плетения в колоду', () => {
+test('Прозрение досрочно возвращает израсходованные заряды', () => {
   const s = game(null, ['chrono', 'druid']);
   const me = s.players[0];
-  plan(s, 0, 'a_insight_e', 0, 4, RIGHT);  // связь W? концевое: поворот 3 — связь на запад (в край)… используем фокус влево
-  s.plans[0].tiles = [];
-  me.ash = ['a_strike_l', 'n_end'];
-  me.hand.unshift('a_insight_e'); me.mana = 99;
-  assert(E.planPlace(s, 0, 0, 1, 4, LEFT));   // связь E (к фокусу), «стреляет» влево — компонента нет
-  plan(s, 0, 'f_plain', 2, 4, RIGHT);        // связь W к Прозрению; стреляет вправо — в противника!
+  const g = me.grimoire.find((e) => e.cardId === 'x_delaystrike');
+  g.charges = 0;
+  me.recharge.push({ cardId: 'x_delaystrike', round: 99 }, { cardId: 'x_delaystrike', round: 99 });
+  shoot(s, 0, 'a_insight_l', 4, true);    // мощь 4 → 1 + 1 = 2 заряда
   end(s);
-  assert(/замешан в колоду/.test(lastSpell(s)) || s.players[1].hand.length > 5, lastSpell(s));
+  assert.strictEqual(g.charges, 2, lastSpell(s));
+  assert(!me.recharge.some((x) => x.cardId === 'x_delaystrike'));
 });
 
 test('заморожен — пропускает планирование; слабый лёд держит, мощный (8+) — статуя', () => {
@@ -362,7 +374,7 @@ test('Старение: в противника — мимо щита и соз�
   assert.strictEqual(hp(s, 0), 26);
 });
 
-test('Очарование: создание противника переходит на сторону замкнувшего; нет созданий — минус мана', () => {
+test('Очарование: создание противника переходит на сторону замкнувшего; нет созданий — минус заряд', () => {
   const s = game(null, ['demon', 'druid']);
   s.players[1].creatures = [creature('wolf', 3)];
   shoot(s, 0, 'a_charm_l', 4);
@@ -370,10 +382,10 @@ test('Очарование: создание противника переход
   assert.strictEqual(s.players[1].creatures.length, 0);
   assert.strictEqual(s.players[0].creatures[0].kind, 'wolf');
   const t = game(null, ['demon', 'druid']);
-  t.players[1].mana = 10;
+  const before = t.players[1].grimoire.reduce((a, e) => a + e.charges, 0);
   shoot(t, 0, 'a_charm_l', 4);
   end(t);
-  assert.strictEqual(t.players[1].mana, 10 - 2 + D.RULES.manaPerTurn);
+  assert.strictEqual(t.players[1].grimoire.reduce((a, e) => a + e.charges, 0), before - 1, lastSpell(t));
 });
 
 test('Зеркало отражает удар в противника; Захват крадёт его лечение', () => {
@@ -426,27 +438,26 @@ test('Излом поворачивает луч: вверх — мимо, вл�
 test('Возврат: луч оживляет выгоревшее плетение и делает его своим', () => {
   const s = game(null, ['chrono', 'druid']);
   tileAt(s, 6, 4, 'n_line', 1, 5, true);
-  s.players[1].ash.push('n_line');
   plan(s, 0, 'a_strike_l', 0, 4, H);
   plan(s, 0, 't_revive_l', 1, 4, H);
   plan(s, 0, 'f_plain', 2, 4, RIGHT);
   end(s);
   const t = E.cell(s, 6, 4);
   assert(!t.burnt && t.owner === 0, lastSpell(s));
-  assert(!s.players[1].ash.includes('n_line'));
 });
 
-test('Прорицание: выбор одного из верхних плетений колоды', () => {
+test('Прорицание: выбрать израсходованное плетение — его заряд возвращается сразу', () => {
   const s = game(null, ['chrono', 'druid']);
   const me = s.players[0];
+  const g = me.grimoire.find((e) => e.cardId === 'x_delaystrike');
+  g.charges = 0;
+  me.recharge.push({ cardId: 'x_delaystrike', round: 99 }, { cardId: 'a_age_l', round: 99 });
   shoot(s, 0, 'a_divine_l', 4, true);
   end(s);
-  assert.strictEqual(me.prophecy.length, 3, lastSpell(s));
-  const pick = me.prophecy[1], deckLen = me.deck.length, handLen = me.hand.length;
-  assert(E.chooseProphecy(s, 0, 1));
-  assert.strictEqual(me.hand[me.hand.length - 1], pick);
-  assert.strictEqual(me.hand.length, handLen + 1);
-  assert.strictEqual(me.deck.length, deckLen + 2);
+  assert.deepStrictEqual(me.prophecy, ['x_delaystrike', 'a_age_l'], lastSpell(s));
+  assert(E.chooseProphecy(s, 0, 0));
+  assert.strictEqual(g.charges, 1);
+  assert(me.hand.includes('x_delaystrike'));
   assert.strictEqual(me.prophecy, null);
 });
 
@@ -492,8 +503,8 @@ test('Создания: волчья стая, эхо погибшего, стр
 
 test('ИИ планирует и доигрывает партии', () => {
   for (const [a, b] of [['elemental:aggro', 'druid:balance'], ['chrono:control', 'arcane:control'], ['demon:control', 'druid:aggro']]) {
-    const ca = D.PRESET_DECKS[a].cls, cb = D.PRESET_DECKS[b].cls;
-    const s = E.createGame({ decks: [D.PRESET_DECKS[a].cards, D.PRESET_DECKS[b].cards], players: [{ name: 'a', cls: ca }, { name: 'b', cls: cb }], seed: 7 });
+    const ca = D.PRESET_GRIMOIRES[a].cls, cb = D.PRESET_GRIMOIRES[b].cls;
+    const s = E.createGame({ grimoires: [D.PRESET_GRIMOIRES[a].entries, D.PRESET_GRIMOIRES[b].entries], players: [{ name: 'a', cls: ca }, { name: 'b', cls: cb }], seed: 7 });
     let n = 0;
     const fast = { noise: 0, budgetMs: 150, samples: 1, predictMs: 40, lookahead: 1, lookMs: 30 };
     while (!s.over && n++ < 60) for (const pi of [0, 1]) if (!s.plans[pi].ready && !s.plans[pi].skip) { AI.planTurn(s, pi, fast); E.planReady(s, pi); }

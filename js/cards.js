@@ -9,10 +9,12 @@
     startMana: 12,        // мана в начале дуэли
     manaPerTurn: 6,       // +мана в начале каждого общего хода
     maxMana: 24,          // потолок маны (восстановление, Подпитка)
-    handSize: 5,          // в начале хода рука добирается до этого числа
-    maxHand: 8,           // Прозрение может поднять руку до этого числа
-    deckSize: 40,
-    maxCopies: 4,
+    // Гримуар: маг заранее сплетает набор плетений из запаса нитей силы (колоды и добора нет)
+    threadBudget: 30,     // нитей на гримуар; заряд плетения стоит столько нитей, сколько его базовая мана
+    grimoireTypes: 12,    // не больше видов плетений в гримуаре (связующие не считаются — они есть всегда)
+    maxCharges: 4,        // зарядов одного вида
+    rechargeRounds: 2,    // заряд возвращается через столько ходов после того, как плетение выгорело
+    fatigueStart: 12,     // после этого хода — истощение: в начале хода оба теряют 1, 2, 3… здоровья
     // Доплата маной за дальность: индекс — расстояние колонки от своего края (0 — своя ближняя).
     // Первые 3 колонки бесплатны, каждая следующая дороже на 1.
     zoneCost: [0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
@@ -78,12 +80,12 @@
     heal:   { kind: 'action', name: 'Исцеление', glyph: '✚', desc: 'лечит на мощь, снимает статусы' },
     summon: { kind: 'action', name: 'Призыв', glyph: '♞', desc: 'создание встаёт в линию и ловит удары' },
     construct: { kind: 'action', name: 'Барьер', glyph: '▦', desc: 'неживое создание: здоровье мощь + 2, встаёт первым, не принимает статусов, его нельзя очаровать' },
-    insight:{ kind: 'action', name: 'Прозрение', glyph: '◈', desc: 'пепел цели замешивается в её колоду, затем она добирает 1 + мощь/3 плетений (+1 за стихию)' },
+    insight:{ kind: 'action', name: 'Прозрение', glyph: '◈', desc: 'цель досрочно восстанавливает 1 + мощь/3 израсходованных зарядов (+1 за стихию)' },
     channel:{ kind: 'action', name: 'Подпитка', glyph: '✺', desc: 'цель восстанавливает мощь + 2 маны (+2 за стихию)' },
     age:    { kind: 'action', name: 'Старение', glyph: '⌛', desc: 'в противника — старит: урон = мощь мимо щита, брони и созданий; в себя — омолаживает: лечит мощь + 2, снимает статусы' },
-    charm:  { kind: 'action', name: 'Очарование', glyph: '♥', desc: 'первое создание цели переходит на сторону замкнувшего (если мощь × 2 ≥ его здоровья, иначе получает урон = мощь); нет созданий — цель теряет ману = мощь' },
+    charm:  { kind: 'action', name: 'Очарование', glyph: '♥', desc: 'первое создание цели переходит на сторону замкнувшего (если мощь × 2 ≥ его здоровья, иначе получает урон = мощь); нет созданий — искушение: цель теряет заряд самого дорогого плетения' },
     reflect:{ kind: 'action', name: 'Зеркало', glyph: '◐', desc: 'на себя — Зеркало: следующее вредное заклинание уходит в противника; в противника — Захват: его следующее полезное заклинание достаётся тебе' },
-    divine: { kind: 'action', name: 'Прорицание', glyph: '☉', desc: 'цель смотрит 2 + мощь/3 верхних плетений колоды и одно берёт в руку, остальные уходят под низ' },
+    divine: { kind: 'action', name: 'Прорицание', glyph: '☉', desc: 'цель выбирает одно из израсходованных плетений — его заряд возвращается сразу (выбор из 2 + мощь/3)' },
     foresee:{ kind: 'action', name: 'Предвидение', glyph: '👁', desc: 'в следующий ход цель видит одно плетение из скрытого плана противника' },
     // Сущности — стихия
     fire:   { kind: 'essence', name: 'Огонь', glyph: '🔥', desc: '+2 урона, горение' },
@@ -319,55 +321,74 @@
 
   const CARD_BY_ID = Object.fromEntries(CARDS.map((x) => [x.id, x]));
 
-  function deck(spec) {
-    const out = [];
-    for (const [id, n] of Object.entries(spec)) for (let i = 0; i < n; i++) out.push(id);
-    return out;
-  }
 
-  // Готовые колоды: у каждой школы — агро, баланс и контроль (школа предрасположена к одной из них)
-  const PRESET_DECKS = {
+
+  // Готовые гримуары: у каждой школы — агро, баланс и контроль (школа предрасположена к одной из них).
+  // Числа — заряды; заряд стоит нитей по базовой мане плетения, всего 30 нитей.
+  const GRIMOIRE_SOURCES = {
     'elemental:aggro': { cls: 'elemental', archetype: 'Агро', desc: 'дротики, искры, саламандры — быстрые удары',
-      cards: deck({ f_plain: 4, f_fire: 3, f_storm: 2, x_firedart: 3, x_stormdart: 3, x_firestrike: 3, x_shock: 2, a_strike_l: 3, a_strike_c: 3, a_strike_e: 2, e_fire_l: 2, x_salamander: 3, x_sparkler: 2, n_end: 3, n_line: 2 }) },
+      g: { f_plain: 4, x_firedart: 3, x_stormdart: 3, f_fire: 2, x_salamander: 2, a_strike_e: 3 } },
     'elemental:balance': { cls: 'elemental', archetype: 'Баланс', desc: 'намочить и ударить молнией или заморозить, голем',
-      cards: deck({ f_plain: 4, f_storm: 2, f_ice: 2, x_waterwhip: 3, x_shock: 3, x_frostbite: 3, e_water_l: 2, x_icewater: 2, x_golem: 3, x_waterveil: 2, a_strike_l: 3, a_strike_c: 3, a_strike_e: 2, n_end: 3, x_undine: 2, e_storm_l: 1 }) },
+      g: { f_plain: 4, x_waterwhip: 2, x_shock: 3, x_frostbite: 2, x_golem: 2, a_strike_c: 3, e_water_l: 2, x_waterveil: 1, a_strike_e: 1 } },
     'elemental:control': { cls: 'elemental', archetype: 'Контроль', desc: 'оковы, ледяной страж, большие сплавы и статуя',
-      cards: deck({ f_plain: 4, f_ice: 3, x_icewater: 3, x_frostbite: 3, x_glacier: 2, e_ice_l: 2, e_water_c: 2, a_strike_l: 3, a_strike_c: 3, a_strike_t: 2, x_iceguard: 2, x_stoneskin: 2, a_channel_l: 2, n_end: 3, n_line: 2, n_corner: 2 }) },
+      g: { f_plain: 4, f_ice: 2, x_icewater: 2, x_frostbite: 2, x_glacier: 1, x_iceguard: 2, a_strike_l: 3, a_strike_t: 1, a_channel_l: 1, x_stoneskin: 1 } },
     'druid:aggro': { cls: 'druid', archetype: 'Агро', desc: 'волчья стая и шипы',
-      cards: deck({ f_plain: 4, f_life: 3, x_wolf: 4, x_thornlash: 4, x_earthfist: 3, a_strike_l: 3, a_strike_c: 3, a_strike_e: 2, e_life_l: 2, f_earth: 2, n_end: 4, n_line: 2, n_corner: 2, x_roots: 2 }) },
+      g: { f_plain: 4, f_life: 2, x_wolf: 4, x_thornlash: 3, x_earthfist: 2, a_strike_e: 3, e_life_e: 1 } },
     'druid:balance': { cls: 'druid', archetype: 'Баланс', desc: 'медведь и древень, корни, кора и рост',
-      cards: deck({ f_plain: 4, f_life: 2, f_earth: 2, x_bear: 3, x_treant: 2, x_wolf: 2, x_roots: 3, x_thornlash: 3, x_barkskin: 3, x_bloom: 2, a_strike_l: 3, a_strike_c: 3, a_strike_e: 2, n_end: 3, e_life_c: 2, x_earthfist: 1 }) },
+      g: { f_plain: 4, x_bear: 2, x_treant: 1, x_wolf: 2, x_roots: 2, x_thornlash: 2, x_barkskin: 2, a_strike_c: 3 } },
     'druid:control': { cls: 'druid', archetype: 'Контроль', desc: 'трясина и роса, духи озера, долгая игра',
-      cards: deck({ f_plain: 4, f_water: 3, e_water_l: 2, x_roots: 3, x_waterwhip: 3, x_lakespirit: 3, x_spring: 2, x_bloom: 2, x_tidewall: 2, a_strike_l: 3, a_strike_c: 3, a_strike_t: 2, a_insight_l: 2, n_end: 3, n_line: 3 }) },
+      g: { f_plain: 4, f_water: 2, x_roots: 2, x_waterwhip: 2, x_lakespirit: 2, x_spring: 1, x_bloom: 1, a_strike_l: 3, a_insight_l: 2, e_water_l: 1 } },
     'chrono:aggro': { cls: 'chrono', archetype: 'Агро', desc: 'старение мимо щитов и созданий, Гончая',
-      cards: deck({ f_plain: 4, f_seek: 3, a_age_e: 4, a_age_l: 4, a_age_c: 4, a_strike_l: 3, a_strike_c: 3, a_strike_e: 2, x_delaystrike: 2, n_end: 4, n_line: 3, n_corner: 2, t_past_c: 2 }) },
+      g: { f_plain: 4, f_seek: 2, a_age_e: 4, a_age_l: 4, a_age_c: 4, a_strike_e: 3, x_delaystrike: 2, t_past_c: 1, a_strike_l: 1 } },
     'chrono:balance': { cls: 'chrono', archetype: 'Баланс', desc: 'существа прошлого и будущего, омоложение',
-      cards: deck({ f_plain: 4, f_seek: 2, x_future: 3, x_echo: 2, a_age_l: 3, a_age_c: 3, x_delaystrike: 3, a_strike_l: 3, a_strike_c: 3, a_heal_l: 2, a_divine_l: 2, n_end: 4, n_line: 2, a_strike_e: 2, t_past_c: 2 }) },
+      g: { f_plain: 4, x_future: 2, x_echo: 1, a_age_l: 3, a_age_c: 3, x_delaystrike: 2, a_heal_l: 2, a_divine_l: 2, f_seek: 1, a_strike_e: 2, t_past_c: 1 } },
     'chrono:control': { cls: 'chrono', archetype: 'Контроль', desc: 'отсрочка, откат, возврат плетений, прорицание и предвидение',
-      cards: deck({ f_plain: 4, f_seek: 3, x_delaystrike: 4, t_delay_l: 2, t_past_c: 2, t_revive_l: 1, a_age_l: 3, a_age_c: 2, a_age_e: 2, a_strike_l: 3, a_strike_c: 3, a_strike_t: 2, a_divine_l: 2, a_foresee_e: 1, n_end: 4, n_line: 2 }) },
+      g: { f_plain: 4, f_seek: 2, x_delaystrike: 3, t_delay_l: 1, t_past_c: 1, t_revive_l: 1, a_age_l: 3, a_strike_t: 1, a_divine_l: 1, a_foresee_e: 1, a_insight_e: 2, a_strike_e: 1 } },
     'arcane:aggro': { cls: 'arcane', archetype: 'Агро', desc: 'копья и импульсы чистой силы',
-      cards: deck({ f_plain: 4, f_force: 4, a_force_e: 3, a_force_l: 4, a_force_c: 4, a_force_t: 2, f_seek: 2, a_strike_l: 2, a_strike_c: 2, n_end: 4, n_line: 3, n_corner: 2, p_bend: 2, a_channel_l: 2 }) },
+      g: { f_force: 4, f_plain: 3, a_force_l: 4, a_force_c: 4, a_force_e: 4, a_force_t: 2, p_bend: 2, a_channel_l: 1 } },
     'arcane:balance': { cls: 'arcane', archetype: 'Баланс', desc: 'барьеры и сила',
-      cards: deck({ f_plain: 4, f_force: 3, a_force_l: 3, a_force_c: 3, a_force_e: 2, a_barrier_c: 3, a_barrier_t: 2, a_mirror_l: 2, a_ward_l: 2, f_seek: 2, n_end: 4, n_line: 3, n_corner: 2, p_bend: 2, a_strike_c: 3 }) },
+      g: { f_plain: 4, f_force: 3, a_force_l: 3, a_force_e: 3, a_barrier_c: 3, a_barrier_t: 1, a_mirror_l: 1, p_bend: 2, a_force_c: 1 } },
     'arcane:control': { cls: 'arcane', archetype: 'Контроль', desc: 'Зеркало и Захват, Изломы, большие узоры силы',
-      cards: deck({ f_plain: 4, f_force: 4, a_force_l: 4, a_force_c: 3, a_force_t: 2, a_force_e: 2, a_mirror_l: 3, a_mirror_c: 2, p_bend: 2, a_barrier_c: 2, a_insight_e: 1, n_end: 4, n_line: 3, n_corner: 2, f_seek: 2 }) },
+      g: { f_plain: 4, f_force: 2, a_force_l: 3, a_force_t: 2, a_mirror_l: 2, a_mirror_c: 2, p_bend: 3, a_barrier_c: 1, a_insight_e: 1, a_force_e: 1 } },
     'demon:aggro': { cls: 'demon', archetype: 'Агро', desc: 'бесы, адские гончие и кровь',
-      cards: deck({ f_plain: 4, f_fire: 3, x_hellbolt: 2, x_firedart: 3, x_firestrike: 3, x_imp: 3, x_hellhound: 2, x_bloodstrike: 3, b_pact_e: 2, a_strike_l: 3, a_strike_c: 3, a_strike_e: 2, n_end: 4, n_line: 3 }) },
+      g: { f_plain: 4, f_fire: 2, x_hellbolt: 2, x_firedart: 2, x_imp: 2, x_hellhound: 1, x_bloodstrike: 2, b_pact_e: 1 } },
     'demon:balance': { cls: 'demon', archetype: 'Баланс', desc: 'Пламя бездны и демоны стужи',
-      cards: deck({ f_plain: 4, f_fire: 2, f_ice: 2, x_hellfire: 4, x_frostfiend: 3, x_imp: 2, x_frostbite: 3, x_firestrike: 3, a_strike_l: 3, a_strike_c: 3, a_strike_e: 2, a_ward_l: 2, n_end: 4, n_line: 3 }) },
+      g: { f_plain: 4, x_hellfire: 3, x_frostfiend: 2, x_imp: 2, x_frostbite: 2, x_firestrike: 2, a_strike_e: 2, a_ward_l: 2 } },
     'demon:control': { cls: 'demon', archetype: 'Контроль', desc: 'Очарование чужих созданий и Искушение',
-      cards: deck({ f_plain: 4, f_ice: 3, a_charm_l: 3, a_charm_e: 3, x_hellfire: 3, x_frostbite: 3, x_frostfiend: 2, a_strike_l: 3, a_strike_c: 3, a_strike_t: 2, b_pact_l: 2, n_end: 4, n_line: 3, a_channel_l: 2 }) },
+      g: { f_plain: 4, f_ice: 2, a_charm_l: 2, a_charm_e: 2, x_hellfire: 2, x_frostbite: 2, x_frostfiend: 1, a_strike_t: 1, b_pact_l: 2, a_strike_e: 2 } },
   };
-  for (const [k, d] of Object.entries(PRESET_DECKS)) {
-    d.key = k;
-    d.name = `${CLASSES[d.cls].name}: ${d.archetype.toLowerCase()}`;
-    if (d.cards.length !== RULES.deckSize) throw new Error(`колода ${k}: ${d.cards.length} плетений`);
-    for (const id of d.cards) if (!CARD_BY_ID[id] || !cardAllowed(CARD_BY_ID[id], d.cls)) throw new Error(`колода ${k}: плетение ${id} недоступно`);
-  }
-  // Колода школы по умолчанию — та, к которой школа предрасположена
-  const defaultDeck = (cls) => Object.keys(PRESET_DECKS).find((k) => PRESET_DECKS[k].cls === cls && PRESET_DECKS[k].archetype === CLASSES[cls].archetype);
 
-  const api = { RULES, SHAPES, COMPONENTS, KIND_NAMES, ELEMENTS, elementInfo, CLASSES, cardAllowed, ESSENCE_IDS, CARDS, CARD_BY_ID, PRESET_DECKS, defaultDeck, DIR: { N, E, S, W } };
+  // Связующие есть у каждого мага всегда и без зарядов (ограничены только маной)
+  const LINK_IDS = ['n_end', 'n_line', 'n_corner', 'n_tee', 'n_cross'];
+  const isLink = (id) => LINK_IDS.includes(id);
+  // Сколько нитей стоит гримуар: заряды × базовая мана плетения
+  const threadCost = (entries) => entries.reduce((a, e) => a + e.charges * CARD_BY_ID[e.cardId].cost, 0);
+  // Проверка гримуара школы: виды, заряды, нити, доступность. Возвращает текст ошибки или null.
+  function grimoireError(entries, cls) {
+    if (!entries.length) return 'гримуар пуст';
+    if (entries.length > RULES.grimoireTypes) return `видов больше ${RULES.grimoireTypes}`;
+    for (const e of entries) {
+      const c = CARD_BY_ID[e.cardId];
+      if (!c || isLink(e.cardId)) return `плетение ${e.cardId} нельзя взять`;
+      if (!cardAllowed(c, cls)) return `«${c.name}» не для этой школы`;
+      if (e.charges < 1 || e.charges > RULES.maxCharges) return `«${c.name}»: зарядов 1–${RULES.maxCharges}`;
+    }
+    if (threadCost(entries) > RULES.threadBudget) return `нитей больше ${RULES.threadBudget}`;
+    return null;
+  }
+  // Готовые гримуары: у каждой школы — агро, баланс и контроль (школа предрасположена к одной из них)
+  const PRESET_GRIMOIRES = {};
+  for (const [k, d] of Object.entries(GRIMOIRE_SOURCES)) {
+    const entries = Object.entries(d.g).map(([cardId, charges]) => ({ cardId, charges }));
+    const err = grimoireError(entries, d.cls);
+    if (err) throw new Error(`гримуар ${k}: ${err}`);
+    PRESET_GRIMOIRES[k] = { key: k, cls: d.cls, archetype: d.archetype, desc: d.desc, name: `${CLASSES[d.cls].name}: ${d.archetype.toLowerCase()}`, entries };
+  }
+  // Гримуар школы по умолчанию — тот, к которому школа предрасположена
+  const defaultGrimoire = (cls) => Object.keys(PRESET_GRIMOIRES).find((k) => PRESET_GRIMOIRES[k].cls === cls && PRESET_GRIMOIRES[k].archetype === CLASSES[cls].archetype);
+
+  const api = { RULES, SHAPES, COMPONENTS, KIND_NAMES, ELEMENTS, elementInfo, CLASSES, cardAllowed, ESSENCE_IDS, CARDS, CARD_BY_ID,
+    LINK_IDS, isLink, threadCost, grimoireError, PRESET_GRIMOIRES, defaultGrimoire, DIR: { N, E, S, W } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DOM_DATA = api;
 })(typeof self !== 'undefined' ? self : this);

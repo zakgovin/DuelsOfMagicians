@@ -22,7 +22,7 @@
     // мана: копить выше «потолок − восстановление» бессмысленно — излишек сгорит при восстановлении;
     // плетения: рука всё равно доберётся до 5, ценен только общий запас (колода + рука)
     const useful = Math.max(0, RULES.maxMana - RULES.manaPerTurn);
-    let v = m.hp * 1.0 + m.shield * W.shield + Math.min(m.mana, useful) * W.mana + Math.max(0, m.mana - useful) * 0.03 + (m.hand.length + m.deck.length) * W.cards;
+    let v = m.hp * 1.0 + m.shield * W.shield + Math.min(m.mana, useful) * W.mana + Math.max(0, m.mana - useful) * 0.03 + chargeValue(m);
     const beasts = m.creatures.filter((c) => ENG.CREATURES[c.kind].beast).length;
     for (const c of m.creatures) v += c.hp * W.crHp + creatureBonus(c, beasts);
     if (m.creatures.some((c) => c.kind === 'golem')) v += W.golem; // голем — постоянная броня
@@ -39,8 +39,13 @@
     if (m.statuses.snare) v -= 3;
     if (m.statuses.regen) v += RULES.regenAmount * m.statuses.regen;
     if (m.statuses.foresight) v += 1;
-    v += Math.min(m.ash.length, 10) * 0.05;
     return v;
+  }
+  // Запас плетений: заряды гримуара (перезаряжающиеся — вполовину)
+  function chargeValue(m) {
+    let n = 0;
+    for (const g of m.grimoire) n += g.charges;
+    return W.cards * 2.5 * (n + 0.5 * m.recharge.length);
   }
   // Ценность создания сверх его здоровья: сколько оно делает каждый ход
   const CREATURE_BONUS = { salamander: 3, sparkler: 3, imp: 3, golem: 3, frostfiend: 4, hellhound: 4, future: 5, treant: 4, lakespirit: 2.5, undine: 2.5, iceguard: 2, bear: 1.5, familiar: 1, echo: 1, barrier: 0.5 };
@@ -125,7 +130,7 @@
       else if (r.action === 'ward') v -= sign * (0.6 * (p + 2 * r.essIds.length) * (r.essences.earth ? 2 : 1) + (r.essIds.length && !m.statuses.armor ? RULES.armorDuration * 1.5 : 0));
       else if (r.action === 'heal') v -= sign * Math.min(p + 2 * r.essIds.length, RULES.maxHp - m.hp + 1);
       else if (r.action === 'summon') v -= sign * (0.6 * (p + 2) + 3 + (r.creature === 'future' ? 4 : 0));
-      else if (r.action === 'insight') v -= sign * (1.2 * Math.min(1 + Math.floor(p / 3) + r.essIds.length, m.deck.length + m.ash.length, RULES.maxHand - m.hand.length) + 0.25 * m.ash.length);
+      else if (r.action === 'insight') v -= sign * 0.9 * Math.min(1 + Math.floor(p / 3) + r.essIds.length, m.recharge.length);
       else if (r.action === 'channel') v -= sign * 0.4 * Math.min(p + 2 + 2 * r.essIds.length, RULES.maxMana - m.mana);
     }
     // Кровь: замкнувший платит здоровьем
@@ -224,26 +229,31 @@
     return 0.25 * vals[0] + 0.5 * predMean + 0.25 * Math.min(...vals);
   }
 
-  // Предсказания хода противника: его рука скрыта, поэтому несколько раз берём случайную руку того же
-  // размера из всех его ещё не сыгранных плетений (рука + колода) и планируем за него упрощённым поиском.
-  function predictOpponent(state, me, samples, budgetMs) {
+  // Предсказания хода противника: несколько раз планируем за него упрощённым поиском (с шумом — разные
+  // разумные ответы). Гримуар противника ИИ знает, если он открыт; если скрыт — предполагает типовой для его школы.
+  function predictOpponent(state, me, samples, budgetMs, hidden) {
     const o = 1 - me;
     if (state.plans[o].skip) return [];
     const out = [];
     for (let k = 0; k < samples; k++) {
       const s = ENG.clone(state);
       s.quiet = true;
-      const op = s.players[o];
-      const pool = op.hand.concat(op.deck);
-      const n = op.hand.length;
-      for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
-      op.hand = pool.slice(0, n);
+      if (hidden) guessGrimoire(s, o);
       s.plans[o] = { tiles: [], ability: null, ready: false, skip: false };
       s.plans[me] = { tiles: [], ability: null, ready: false, skip: false };
       planTurn(s, o, { width: 2, budgetMs, verify: 6, predict: false, threats: false, explain: false, lookahead: 0, noise: 0.3 });
       out.push({ tiles: s.plans[o].tiles, ability: s.plans[o].ability });
     }
     return out;
+  }
+  // Скрытый гримуар: вместо настоящего — типовой гримуар школы, полностью заряженный
+  function guessGrimoire(s, o) {
+    const m = s.players[o];
+    const key = DATA.defaultGrimoire(m.cls);
+    if (!key) return;
+    m.grimoire = DATA.PRESET_GRIMOIRES[key].entries.map((e) => ({ cardId: e.cardId, max: e.charges, charges: e.charges }));
+    m.recharge = [];
+    ENG.rebuildHand(m);
   }
 
   // Какое плетение взять по Прорицанию: самое дорогое, при равенстве — с действием
@@ -254,27 +264,21 @@
     return best;
   }
 
-  // Скрыть то, чего ИИ знать не может: порядок колод и руку противника (берётся случайная из его плетений)
-  function hideInfo(s, me) {
-    const shuffle = (arr) => { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; };
-    shuffle(s.players[me].deck);
-    const op = s.players[1 - me];
-    const pool = shuffle(op.hand.concat(op.deck));
-    op.hand = pool.slice(0, op.hand.length);
-    op.deck = pool.slice(op.hand.length);
+  // Скрыть то, чего ИИ знать не может: при скрытом гримуаре — гримуар противника
+  function hideInfo(s, me, hidden) {
+    if (hidden) guessGrimoire(s, 1 - me);
   }
 
   // Взгляд на ход вперёд: ход срабатывает (с планом противника opp), затем оба мага
   // планируют следующий ход упрощённым поиском, он тоже срабатывает — оцениваем итог.
   // Так ИИ видит, что заготовку можно замкнуть в следующий ход, а недостроенный узор — перехватят.
-  function lookahead(state, me, opp, budgetMs) {
+  function lookahead(state, me, opp, budgetMs, hidden) {
     const s = ENG.clone(state);
     s.quiet = true;
-    hideInfo(s, me);
+    hideInfo(s, me, hidden);
     s.plans[1 - me] = { tiles: opp ? opp.tiles.map((t) => Object.assign({}, t)) : [], ability: opp && opp.ability ? Object.assign({}, opp.ability) : null, ready: false, skip: false };
     ENG.resolveRound(s);
     if (s.over) return evaluate(s, me);
-    hideInfo(s, me);
     const mini = { width: 2, budgetMs, verify: 5, predict: false, threats: false, explain: false, lookahead: 0, noise: 0.1 };
     for (const pi of [me, 1 - me]) if (!s.over && !s.plans[pi].ready) planTurn(s, pi, mini);
     if (!s.over) {
@@ -334,8 +338,11 @@
   // на каждом шаге каждый план из луча пробует добавить ещё одно плетение (быстрая оценка),
   // лучшие продолжения идут дальше. Так находятся узоры, которые окупаются только целиком
   // (2–5 плетений, замыкаемых в этот же ход). Итог выбирается полной симуляцией конца хода.
-  function planTurn(state, me, opts) {
+  function planTurn(real, me, opts) {
     opts = opts || {};
+    // Скрытый гримуар противника: ИИ думает на копии, где у противника — типовой гримуар его школы
+    let state = real;
+    if (opts.hidden) { state = ENG.clone(real); state.quiet = true; guessGrimoire(state, 1 - me); }
     const noise = opts.noise != null ? opts.noise : 0.05;
     const width = opts.width || 5;
     const budget = opts.budgetMs || 900;
@@ -343,9 +350,13 @@
     const plan0 = state.plans[me];
     if (plan0.ready || plan0.skip) return null;
     // Прорицание: выбрать плетение из отложенных (самое дорогое — обычно самое сильное)
-    if (state.players[me].prophecy && state.players[me].prophecy.length) ENG.chooseProphecy(state, me, chooseProphecyIndex(state, me));
+    if (real.players[me].prophecy && real.players[me].prophecy.length) {
+      const pi = chooseProphecyIndex(real, me);
+      if (state !== real) ENG.chooseProphecy(state, me, pi);
+      ENG.chooseProphecy(real, me, pi);
+    }
 
-    let preds = opts.predict === false ? [] : predictOpponent(state, me, opts.samples || 3, opts.predictMs || 120);
+    let preds = opts.predict === false ? [] : predictOpponent(state, me, opts.samples || 3, opts.predictMs || 120, opts.hidden);
     // Предвидение: известные плетения из плана противника добавляются в каждое предсказание
     const known = opts.known && opts.known.length ? opts.known : null;
     if (known) {
@@ -417,15 +428,15 @@
       finalists.sort((a, b) => b.f - a.f);
       let bestLa = -Infinity;
       for (const n of finalists.slice(0, K)) {
-        const la = lookahead(n.s, me, preds[0] || null, opts.lookMs || 70) - n.pen;
+        const la = lookahead(n.s, me, preds[0] || null, opts.lookMs || 70, opts.hidden) - n.pen;
         const v = 0.5 * n.f + 0.5 * la;
         if (v > bestLa) { bestLa = v; best = n; }
       }
     }
     // Переносим выбранный план в настоящее состояние
     for (const t of best.s.plans[me].tiles) {
-      const hi = state.players[me].hand.indexOf(t.cardId);
-      ENG.planPlace(state, me, hi, t.x, t.y, t.rot);
+      ENG.planPlace(state, me, state.players[me].hand.indexOf(t.cardId), t.x, t.y, t.rot);
+      if (real !== state) ENG.planPlace(real, me, real.players[me].hand.indexOf(t.cardId), t.x, t.y, t.rot);
     }
 
     // Способность: применить, если это улучшает итог хода
@@ -441,9 +452,12 @@
         const f = robustScore(s, me, preds);
         if (f > bestAbScore) { bestAbScore = f; bestAb = tg || {}; }
       }
-      if (bestAb) ENG.planAbility(state, me, bestAb.x != null ? bestAb : null);
+      if (bestAb) {
+        ENG.planAbility(state, me, bestAb.x != null ? bestAb : null);
+        if (real !== state) ENG.planAbility(real, me, bestAb.x != null ? bestAb : null);
+      }
     }
-    return opts.explain === false ? null : { notes: explainPlan(state, me) };
+    return opts.explain === false ? null : { notes: explainPlan(real, me) };
   }
 
   // Объяснение плана: что ИИ делает каждым узором, который затрагивает его план (для хроники и отладки)
