@@ -406,7 +406,7 @@ test('Барьер: неживое создание встаёт первым', 
   end(s);
   const b = s.players[0].creatures[0];
   assert.strictEqual(b.kind, 'barrier', lastSpell(s));
-  assert.strictEqual(b.hp, 2 * 4 + 2);
+  assert.strictEqual(b.hp, 4 + 2);
 });
 
 test('Излом поворачивает луч: вверх — мимо, влево — обратно в стрелявшего', () => {

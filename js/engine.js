@@ -28,7 +28,7 @@
     golem:      { name: 'Голем', glyph: '🗿', bonusHp: 4, ability: 'пока жив — хозяин в броне (−4 с каждого удара, шипы); в начале хода +1 к щиту и 1 урона противнику; стоя первым, рассыпается от Льда, Времени и удара мощью 8+' },
     wolf:       { name: 'Волк', glyph: '🐺', bonusHp: 0, beast: true, ability: 'стая: в начале хода 1 урона противнику +1 за каждого другого зверя в линии' },
     bear:       { name: 'Медведь', glyph: '🐻', bonusHp: 5, beast: true, sacrifice: true, ability: 'зверь; самопожертвование: встаёт первым; +5 здоровья' },
-    treant:     { name: 'Древень', glyph: '🌳', bonusHp: 3, ability: '+3 здоровья; в начале хода лечит хозяина на 2' },
+    treant:     { name: 'Древень', glyph: '🌳', bonusHp: 3, ability: '+3 здоровья; в начале хода лечит хозяина на 1' },
     lakespirit: { name: 'Дух озера', glyph: '🌊', bonusHp: 0, ability: 'в начале хода снимает с хозяина один вредный статус и даёт +1 маны' },
     imp:        { name: 'Бес', glyph: '😈', bonusHp: 0, demon: true, ability: 'демон: 1 урона противнику в начале хода' },
     hellhound:  { name: 'Адская гончая', glyph: '👹', bonusHp: 2, demon: true, ability: 'демон: 2 урона противнику в начале хода, но хозяин платит 1 здоровья' },
@@ -610,7 +610,7 @@
   }
   // Барьер: неживое создание, встаёт первым
   function applyConstruct(state, r, mi, p, out) {
-    addCreature(state, mi, 'barrier', 2 * p + 2, out);
+    addCreature(state, mi, 'barrier', p + 2, out);
   }
   // Старение: в противника — урон мимо щита, брони и созданий; в себя — омоложение
   function applyAge(state, r, mi, p, renew, out) {
@@ -1243,7 +1243,7 @@
           hit(1, 'щит +1, камень');
           break;
         case 'treant':
-          if (m.hp < RULES.maxHp) { const before = m.hp; m.hp = Math.min(RULES.maxHp, m.hp + 2); out.push(`${c.name} лечит +${m.hp - before}`); }
+          if (m.hp < RULES.maxHp) { const before = m.hp; m.hp = Math.min(RULES.maxHp, m.hp + 1); out.push(`${c.name} лечит +${m.hp - before}`); }
           break;
         case 'lakespirit': {
           const k = NEGATIVE.find((x) => m.statuses[x]);
