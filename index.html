@@ -15,45 +15,21 @@
         <p class="subtitle">Сплетайте узоры. Направляйте заклинания. Ломайте чужие плетения.</p>
 
         <div class="menu-grid">
-          <div class="field">
-            <label>Режим</label>
-            <div class="seg" id="opt-mode">
-              <button data-v="ai" class="on">Против ИИ</button>
-              <button data-v="hotseat">Hotseat (2 игрока)</button>
-            </div>
-          </div>
-
           <div class="players">
             <div class="pcfg p0">
-              <label>Игрок 1, слева</label>
-              <input id="name-0" value="Маг Аметист" maxlength="20">
-              <select id="class-0" aria-label="Класс игрока 1"></select>
-              <select id="deck-0" aria-label="Колода игрока 1"></select>
+              <label>Игрок, слева</label>
+              <select id="class-0" aria-label="Ваш класс"></select>
+              <select id="deck-0" aria-label="Ваша колода"></select>
               <button class="ghost small" data-build="0">Собрать колоду…</button>
             </div>
             <div class="pcfg p1">
-              <label id="label-1">ИИ, справа</label>
-              <input id="name-1" value="Маг Янтарь" maxlength="20">
-              <select id="class-1" aria-label="Класс игрока 2"></select>
-              <select id="deck-1" aria-label="Колода игрока 2"></select>
+              <label>ИИ, справа</label>
+              <select id="class-1" aria-label="Класс ИИ"></select>
+              <select id="deck-1" aria-label="Колода ИИ"></select>
               <button class="ghost small" data-build="1">Собрать колоду…</button>
             </div>
           </div>
 
-          <div class="field">
-            <label>Совпадение связей <span class="hint" title="Строгое: сторона, касающаяся активного плетения, должна совпадать (связь к связи). Свободное: можно ставить куда угодно, несовпавшая связь глушится.">?</span></label>
-            <div class="seg" id="opt-match">
-              <button data-v="strict" class="on">Строгое</button>
-              <button data-v="loose">Свободное</button>
-            </div>
-          </div>
-          <div class="field">
-            <label>Выгоревшие плетения <span class="hint" title="Что происходит с ячейками после срабатывания заклинания.">?</span></label>
-            <div class="seg" id="opt-burn">
-              <button data-v="inactive" class="on">Остаются</button>
-              <button data-v="clear">Очищаются</button>
-            </div>
-          </div>
         </div>
 
         <div class="menu-actions">

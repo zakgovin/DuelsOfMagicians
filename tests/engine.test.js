@@ -22,11 +22,11 @@ const DOWN = 0, LEFT = 1, UP = 2, RIGHT = 3;
 // Прямая (вверх-вниз) при повороте 1 становится горизонтальной; угол N|E: 0 N|E, 1 E|S, 2 S|W, 3 W|N
 const H = 1;
 
-function game(options, cls) {
+function game(_, cls) {
   cls = cls || ['pyro', 'keeper'];
   return E.createGame({
     decks: [D.PRESET_DECKS[cls[0]].cards, D.PRESET_DECKS[cls[1]].cards],
-    players: [{ name: 'Лев', cls: cls[0] }, { name: 'Прав', cls: cls[1] }], options, seed: 42, first: 0,
+    players: [{ name: 'Лев', cls: cls[0] }, { name: 'Прав', cls: cls[1] }], seed: 42, first: 0,
   });
 }
 // Запланировать плетение игроку pi (рука и мана подставляются)

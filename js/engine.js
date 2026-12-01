@@ -66,10 +66,8 @@
   const emptyPlan = () => ({ tiles: [], ability: null, ready: false, skip: false });
 
   function createGame(opts) {
-    const options = Object.assign({ burnMode: 'inactive', matchMode: 'strict' }, opts.options || {});
     const state = {
       rng: (opts.seed != null ? opts.seed : Math.floor(Math.random() * 2 ** 31)) | 0,
-      options,
       w: RULES.width,
       h: RULES.height,
       board: Array.from({ length: RULES.width * RULES.height }, () => null),
@@ -98,7 +96,7 @@
     }
     state.initiative = opts.first != null ? opts.first : (rand(state) < 0.5 ? 0 : 1);
     state.history.push({ round: 0, mages: snapshotMages(state) });
-    log(state, `Дуэль начинается. Ход 1, инициатива у ${state.players[state.initiative].name}.`, 'sys');
+    log(state, `Дуэль начинается. Ход 1. Инициатива: ${state.players[state.initiative].name}.`, 'sys');
     return state;
   }
 
@@ -150,7 +148,6 @@
 
   function canPlaceOn(state, board, x, y, conns) {
     if (!inside(state, x, y) || board[idx(state, x, y)]) return false;
-    if (state.options.matchMode !== 'strict') return true;
     for (const d of DIRS) {
       const nx = x + d.dx, ny = y + d.dy;
       if (!inside(state, nx, ny)) continue;
@@ -532,11 +529,10 @@
     out.push(`появляется ${def.name} (${hp} здоровья)${def.sacrifice ? ', встаёт первым' : ''}`);
   }
 
-  // Погасить плетение: оно выгорает и становится неактивным (в режиме очистки — исчезает)
+  // Погасить плетение: оно выгорает и остаётся на поле неактивным
   function extinguish(state, t) {
     toAsh(state, t);
-    if (state.options.burnMode === 'clear') state.board[idx(state, t.x, t.y)] = null;
-    else { t.burnt = true; t.charge = null; }
+    t.burnt = true; t.charge = null;
   }
   // Плетение уходит в «пепел» владельца (один раз)
   function toAsh(state, t) {
@@ -958,7 +954,7 @@
       checkEnd(state, true);
       return;
     }
-    log(state, `Ход ${state.round}, инициатива у ${state.players[state.initiative].name}.`, 'sys');
+    log(state, `Ход ${state.round}. Инициатива: ${state.players[state.initiative].name}.`, 'sys');
     // оба пропускают ход — сразу срабатывает пустой ход
     if (state.plans.every((pl) => pl.ready)) resolveRound(state);
   }

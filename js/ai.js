@@ -1,6 +1,5 @@
-// Duels of Magicians — ИИ v0.8: планирует целый ход (несколько плетений и способность).
-// Быстрая оценка кандидатов по полю с планом, затем проверка лучших полной симуляцией конца хода
-// (при допущении, что соперник ничего не сделает — его план скрыт).
+// Duels of Magicians — ИИ v0.9: планирует целый ход (несколько плетений и способность)
+// поиском лучом по планам; руку и план противника не видит.
 (function (root) {
   'use strict';
 
@@ -10,13 +9,14 @@
   const { CARD_BY_ID, RULES } = DATA;
 
   // foeCls — класс противника: против Криоманта быть мокрым опасно — заморозят сразу
+  let opts_manaW = 0.45;
   function mageValue(m, foeCls) {
     const wetDanger = foeCls === 'cryo' ? 8 : 1.5;
     if (m.neutralized || m.hp <= 0) return -1000;
     // мана: копить выше «потолок − восстановление» бессмысленно — излишек сгорит при восстановлении;
     // плетения: рука всё равно доберётся до 5, ценен только общий запас (колода + рука)
     const useful = Math.max(0, RULES.maxMana - RULES.manaPerTurn);
-    let v = m.hp * 1.0 + m.shield * 0.6 + Math.min(m.mana, useful) * 0.25 + Math.max(0, m.mana - useful) * 0.03 + (m.hand.length + m.deck.length) * 0.12;
+    let v = m.hp * 1.0 + m.shield * 0.6 + Math.min(m.mana, useful) * (opts_manaW) + Math.max(0, m.mana - useful) * 0.03 + (m.hand.length + m.deck.length) * 0.12;
     for (const c of m.creatures) v += c.hp * 0.6 + (c.kind === 'fire' || c.kind === 'storm' || c.kind === 'earth' ? 3 : 1);
     if (m.creatures.some((c) => c.kind === 'earth')) v += 6; // голем — постоянная броня
     const s = (m.creatures[0] || m).statuses;
@@ -27,7 +27,7 @@
     if (s.burn) v -= 1.2 * s.burn;
     if (m.statuses.mire) v -= 1.5 * m.statuses.mire;
     if (m.statuses.blind) v -= 2;
-    if (m.statuses.armor) v += 1.5 * m.statuses.armor;
+    if (m.statuses.armor) v += 0.8 * m.statuses.armor;
     v += Math.min(m.ash.length, 10) * 0.05;
     return v;
   }
@@ -163,22 +163,46 @@
     return mageValue(P[me], P[1 - me].cls) - mageValue(P[1 - me], P[me].cls) + boardPotential(state, me);
   }
 
-  // Быстрая оценка: поле с планом игрока, без срабатывания
+  // Быстрая оценка: поле с планом игрока, без срабатывания (без копирования состояния)
   function quickScore(state, me) {
-    const s = ENG.viewState(state, me);
-    return evaluate(s, me);
+    return evaluate(Object.assign({}, state, { board: ENG.viewBoard(state, me) }), me);
   }
 
-  // Полная оценка: план выкладывается и ход срабатывает (соперник — пустой план)
-  function fullScore(state, me) {
+  // Полная оценка: план выкладывается и ход срабатывает (соперник — пустой план; его план скрыт)
+  // oppTiles — предсказанный план противника (или пустой)
+  function fullScore(state, me, oppTiles) {
     const s = ENG.clone(state);
     s.quiet = true;
-    s.plans[1 - me] = { tiles: [], ability: null, ready: false, skip: false };
+    s.plans[1 - me] = { tiles: oppTiles ? oppTiles.map((t) => Object.assign({}, t)) : [], ability: null, ready: false, skip: false };
     ENG.resolveRound(s);
     return evaluate(s, me);
   }
+  // Устойчивая оценка: среднее между «противник ничего не сделал» и «сделал предсказанное»
+  function robustScore(state, me, oppTiles) {
+    const a = fullScore(state, me, null);
+    return oppTiles && oppTiles.length ? 0.5 * a + 0.5 * fullScore(state, me, oppTiles) : a;
+  }
 
-  // Кандидатные клетки: рядом с плетениями и открытыми связями, плюс своя бесплатная зона
+  // Предсказание хода противника: его рука скрыта, поэтому берём случайную руку того же размера
+  // из всех его ещё не сыгранных плетений (рука + колода) и планируем за него упрощённым поиском.
+  function predictOpponent(state, me) {
+    const o = 1 - me;
+    if (state.plans[o].ready && !state.plans[o].tiles.length) return null;
+    const s = ENG.clone(state);
+    s.quiet = true;
+    const op = s.players[o];
+    const pool = op.hand.concat(op.deck);
+    const n = op.hand.length;
+    for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    op.hand = pool.slice(0, n);
+    s.plans[o] = { tiles: [], ability: null, ready: false, skip: false };
+    s.plans[me] = { tiles: [], ability: null, ready: false, skip: false };
+    planTurn(s, o, { width: 2, budgetMs: 150, verify: 6, predict: false, ability: false });
+    return s.plans[o].tiles;
+  }
+
+  // Кандидатные клетки: рядом с активными плетениями (там узоры растут и замыкаются)
+  // и своя бесплатная зона (там начинаются новые узоры)
   function candidateCells(state, me) {
     const board = ENG.viewBoard(state, me);
     const keep = new Set();
@@ -195,54 +219,87 @@
     return keep;
   }
 
-  // Планирование хода игрока me: жадно добавляем плетения, пока это выгодно; затем способность
+  // Штраф выкладки: дальность (дорогая мана) и оплата здоровьем — сверх того, что видно в оценке
+  function movePenalty(state, me, mv) {
+    const cost = ENG.placeCost(state, me, state.players[me].hand[mv.handIndex], mv.x);
+    return 0.3 * cost.zone + 0.5 * ENG.paySplit(state.players[me], cost.total).hp;
+  }
+
+  const planKey = (st, me) => st.plans[me].tiles.map((t) => `${t.x},${t.y},${t.cardId},${t.conns}`).sort().join('|');
+
+  // Планирование хода игрока me — поиск лучом по планам:
+  // на каждом шаге каждый план из луча пробует добавить ещё одно плетение (быстрая оценка),
+  // лучшие продолжения идут дальше. Так находятся узоры, которые окупаются только целиком
+  // (2–5 плетений, замыкаемых в этот же ход). Итог выбирается полной симуляцией конца хода.
   function planTurn(state, me, opts) {
     opts = opts || {};
-    const noise = opts.noise != null ? opts.noise : 0.2;
-    const maxTiles = opts.maxTiles || 8;
-    for (let step = 0; step < maxTiles; step++) {
-      const plan = state.plans[me];
-      if (plan.ready || plan.skip) break;
-      const base = fullScore(state, me);
-      const cells = candidateCells(state, me);
-      const scored = [];
-      for (const mv of ENG.planMoves(state, me)) {
-        if (!cells.has(mv.x + ',' + mv.y)) continue;
-        const s = ENG.clone(state);
-        s.quiet = true;
-        if (!ENG.planPlace(s, me, mv.handIndex, mv.x, mv.y, mv.rot)) continue;
-        // доплата за дальность и здоровье — отдельный штраф
-        const cost = ENG.placeCost(state, me, state.players[me].hand[mv.handIndex], mv.x);
-        let q = quickScore(s, me) - 0.4 * cost.zone - 0.5 * ENG.paySplit(state.players[me], cost.total).hp;
-        q += (Math.random() - 0.5) * noise;
-        scored.push({ mv, q, s });
+    const noise = opts.noise != null ? opts.noise : 0.05;
+    const width = opts.width || 5;
+    const budget = opts.budgetMs || 900;
+    const maxTiles = opts.maxTiles || RULES.maxHand;
+    const t0 = Date.now();
+    const plan0 = state.plans[me];
+    if (plan0.ready || plan0.skip) return;
+
+    const opp = opts.predict === false ? null : predictOpponent(state, me);
+    const root = { s: ENG.clone(state), q: 0, pen: 0 };
+    root.s.quiet = true;
+    root.q = quickScore(root.s, me);
+    const visited = [root];
+    const seen = new Set(['']);
+    let beam = [root];
+    for (let depth = 0; depth < maxTiles && beam.length; depth++) {
+      const children = [];
+      for (const node of beam) {
+        if (Date.now() - t0 > budget) break;
+        const cells = candidateCells(node.s, me);
+        for (const mv of ENG.planMoves(node.s, me)) {
+          if (!cells.has(mv.x + ',' + mv.y)) continue;
+          const s = ENG.clone(node.s);
+          const pen = node.pen + movePenalty(s, me, mv);
+          if (!ENG.planPlace(s, me, mv.handIndex, mv.x, mv.y, mv.rot)) continue;
+          const key = planKey(s, me);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const q = quickScore(s, me) - pen + (Math.random() - 0.5) * noise;
+          children.push({ s, q, pen, parent: node });
+        }
       }
-      if (!scored.length) break;
-      scored.sort((a, b) => b.q - a.q);
-      let best = null, bestScore = -Infinity;
-      for (const c of scored.slice(0, opts.verify || 6)) {
-        const f = fullScore(c.s, me) + 0.5 * (c.q - quickScore(state, me)) * 0; // полная оценка решает
-        if (f > bestScore) { bestScore = f; best = c; }
-      }
-      // берём плетение, если оно не хуже, чем остановиться (с учётом будущего потенциала)
-      const gainQuick = best.q - quickScore(state, me);
-      if (bestScore + 0.6 * Math.max(0, gainQuick) <= base - 0.1) break;
-      ENG.planPlace(state, me, best.mv.handIndex, best.mv.x, best.mv.y, best.mv.rot);
+      if (!children.length) break;
+      children.sort((a, b) => b.q - a.q);
+      beam = children.slice(0, width);
+      visited.push(...beam);
     }
-    // способность: применить, если это улучшает итог хода
-    if (ENG.canUseAbility(state, me)) {
+
+    // Итог: лучшие планы по быстрой оценке проверяются полной симуляцией
+    visited.sort((a, b) => b.q - a.q);
+    const finalists = visited.slice(0, opts.verify || 14);
+    if (!finalists.includes(root)) finalists.push(root);
+    let best = root, bestScore = -Infinity;
+    for (const n of finalists) {
+      const f = robustScore(n.s, me, opp) - n.pen;
+      if (f > bestScore) { bestScore = f; best = n; }
+    }
+    // Переносим выбранный план в настоящее состояние
+    for (const t of best.s.plans[me].tiles) {
+      const hi = state.players[me].hand.indexOf(t.cardId);
+      ENG.planPlace(state, me, hi, t.x, t.y, t.rot);
+    }
+
+    // Способность: применить, если это улучшает итог хода
+    if (opts.ability !== false && ENG.canUseAbility(state, me)) {
       const ab = ENG.abilityOf(state.players[me]);
-      const base = fullScore(state, me);
-      let best = null, bestScore = base + 0.3;
+      const base = robustScore(state, me, opp);
+      let bestAb = null, bestAbScore = base + 0.3;
       const targets = ab.target === 'tile' ? ENG.abilityTargets(state).map(([x, y]) => ({ x, y })) : [null];
-      for (const tg of targets.slice(0, 40)) {
+      for (const tg of targets.slice(0, 60)) {
         const s = ENG.clone(state);
         s.quiet = true;
         if (!ENG.planAbility(s, me, tg)) continue;
-        const f = fullScore(s, me);
-        if (f > bestScore) { bestScore = f; best = tg || {}; }
+        const f = robustScore(s, me, opp);
+        if (f > bestAbScore) { bestAbScore = f; bestAb = tg || {}; }
       }
-      if (best) ENG.planAbility(state, me, best.x != null ? best : null);
+      if (bestAb) ENG.planAbility(state, me, bestAb.x != null ? bestAb : null);
     }
   }
 

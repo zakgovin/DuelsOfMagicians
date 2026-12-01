@@ -41,15 +41,10 @@ button { cursor: pointer; }
 .small { padding: 6px 12px; font-size: 14px; }
 button:active { transform: translateY(1px); }
 
-.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.seg button { background: var(--panel); border: 0; padding: 8px 14px; border-right: 1px solid var(--line); }
-.seg button:last-child { border-right: 0; }
-.seg button.on { background: var(--panel2); color: var(--gold); }
 
 .pill { padding: 4px 10px; border-radius: 99px; background: var(--panel2); font-size: 14px; }
 .pill.bad { color: var(--bad); }
 .pill.good { color: var(--good); }
-.hint { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--panel2); font-size: 12px; cursor: help; color: var(--muted); }
 
 /* ---------- Меню ---------- */
 #screen-menu { align-items: center; justify-content: center; padding: 24px 16px; }
@@ -57,12 +52,12 @@ button:active { transform: translateY(1px); }
 .menu-card h1 { margin: 0; font-size: clamp(28px, 6vw, 42px); letter-spacing: .02em; background: linear-gradient(90deg, var(--p0), var(--gold), var(--p1)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .subtitle { color: var(--muted); margin: 6px 0 22px; }
 .menu-grid { display: grid; gap: 18px; }
-.field label, .pcfg label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: .06em; }
+.pcfg label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: .06em; }
 .players { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .pcfg { padding: 14px; border-radius: var(--radius); background: var(--bg2); border: 1px solid var(--line); display: grid; gap: 8px; }
 .pcfg.p0 { border-left: 3px solid var(--p0); }
 .pcfg.p1 { border-left: 3px solid var(--p1); }
-.pcfg input, .pcfg select, .bar select { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; width: 100%; }
+.pcfg select, .bar select { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; width: 100%; }
 .menu-actions { display: flex; gap: 10px; margin-top: 24px; flex-wrap: wrap; }
 
 /* ---------- Верхняя панель ---------- */
@@ -212,7 +207,6 @@ button:active { transform: translateY(1px); }
 .hcard .cost { position: absolute; top: 4px; right: 6px; font-size: 12px; font-weight: 700; color: #8fb2ff; }
 .hcard.sel { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold), 0 6px 18px rgba(255, 212, 121, .15); transform: translateY(-4px); }
 .hcard.dim { opacity: .45; }
-.hcard.hidden-card { background: repeating-linear-gradient(45deg, var(--panel), var(--panel) 6px, var(--panel2) 6px, var(--panel2) 12px); }
 .hcard:hover { border-color: #6a5c96; }
 
 /* ---------- Оверлей ---------- */
