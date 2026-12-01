@@ -192,6 +192,7 @@ button:active { transform: translateY(1px); }
 .log .move { color: var(--muted); }
 .log .big { color: #fff; font-weight: 700; }
 .log .sys { color: var(--muted); font-style: italic; }
+.log .ai { color: #b9a8ff; font-size: 12px; }
 
 .hand-bar { display: flex; gap: 12px; align-items: center; padding: 8px 16px; border-top: 1px solid var(--line); background: rgba(15, 13, 23, .9); flex-wrap: wrap; }
 .hand { display: flex; gap: 10px; flex: 1; overflow-x: auto; padding: 4px 2px; min-height: 120px; }

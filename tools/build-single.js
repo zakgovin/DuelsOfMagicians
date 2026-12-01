@@ -12,7 +12,10 @@ const html = read('index.html');
 const body = html.match(/<body>([\s\S]*)<\/body>/)[1]
   .replace(/\s*<script src="[^"]+"><\/script>/g, '');
 const css = read('css/style.css');
-const scripts = ['js/cards.js', 'js/engine.js', 'js/ai.js', 'js/ui.js'].map(read);
+const files = ['js/cards.js', 'js/engine.js', 'js/ai.js', 'js/ui.js'];
+const scripts = files.map(read);
+// cards/engine/ai помечены data-ai: из них интерфейс собирает фоновый поток ИИ
+const attr = (f) => (/ui\.js$/.test(f) ? '' : ` data-ai="${path.basename(f, '.js')}"`);
 for (const s of scripts) if (s.includes('</script')) throw new Error('script contains </script');
 
 // Страница публикуется без своих <html>/<head>/<body>: оболочка добавляется при публикации.
@@ -31,7 +34,7 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fo
 @media (prefers-reduced-motion: reduce) { .cell.flash { animation: none; } * { transition: none !important; } }
 </style>
 ${body.trim()}
-${scripts.map((s) => '<script>\n' + s + '\n</script>').join('\n')}
+${scripts.map((s, i) => `<script${attr(files[i])}>\n` + s + '\n</script>').join('\n')}
 `;
 
 fs.mkdirSync(path.dirname(out), { recursive: true });

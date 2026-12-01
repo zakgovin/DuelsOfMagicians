@@ -220,6 +220,7 @@
 
   function startGame() {
     clearTimeout(ui.aiTimer);
+    ui.aiJob = null; ui.aiNotes = null;
     ui.state = E.createGame({
       decks: [deckFor(setup.classes[0], setup.decks[0]).cards, deckFor(setup.classes[1], setup.decks[1]).cards],
       players: [{ name: NAMES[0], cls: setup.classes[0] }, { name: NAMES[1], cls: setup.classes[1], ai: true }],
@@ -231,31 +232,86 @@
   }
   function resetSelection() { ui.sel = null; ui.rot = 0; ui.hover = null; ui.touchPending = null; ui.targeting = false; }
 
-  // Двигает партию: ИИ планирует (втайне, по полю без плана игрока), затем планирует игрок
+  // ---------- ИИ в фоновом потоке ----------
+  // Настройки ИИ в игре: в фоне можно думать дольше, чем в синхронном запасном режиме
+  const AI_OPTS_WORKER = { budgetMs: 1800, samples: 4, predictMs: 180, lookahead: 6, lookMs: 110 };
+  const AI_OPTS_SYNC = {};
+  let aiWorker;
+  function getWorker() {
+    if (aiWorker !== undefined) return aiWorker;
+    aiWorker = null;
+    try {
+      const handler = `self.onmessage = (e) => {
+        const { id, state, me, opts } = e.data;
+        const res = self.DOM_AI.planTurn(state, me, opts);
+        self.postMessage({ id, tiles: state.plans[me].tiles, ability: state.plans[me].ability, notes: res ? res.notes : [] });
+      };`;
+      const inline = ['cards', 'engine', 'ai'].map((k) => document.querySelector(`script[data-ai="${k}"]`));
+      if (inline.every((x) => x && x.textContent.trim())) {
+        // однофайловая сборка: код движка и ИИ берём из встроенных скриптов
+        const src = inline.map((x) => x.textContent).join('\n;\n') + '\n' + handler;
+        aiWorker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+      } else {
+        aiWorker = new Worker('js/ai-worker.js');
+      }
+      aiWorker.onerror = (e) => { e.preventDefault && e.preventDefault(); aiWorker = null; if (ui.aiJob) runAiSync(ui.aiJob); };
+      aiWorker.onmessage = (e) => { if (ui.aiJob && e.data.id === ui.aiJob.id) finishAi(ui.aiJob, e.data); };
+    } catch (err) { aiWorker = null; }
+    return aiWorker;
+  }
+  let aiJobId = 0;
+  // ИИ начинает думать в начале хода — по полю без плана игрока; игрок тем временем планирует свой ход
+  function startAi() {
+    const s = ui.state;
+    const job = { id: ++aiJobId, game: s, round: s.round };
+    ui.aiJob = job;
+    const w = getWorker();
+    if (w) {
+      try { w.postMessage({ id: job.id, state: E.clone(s), me: 1, opts: AI_OPTS_WORKER }); return; } catch (err) { aiWorker = null; }
+    }
+    ui.aiTimer = setTimeout(() => runAiSync(job), 30);
+  }
+  function runAiSync(job) {
+    const s = E.clone(job.game);
+    const res = AI.planTurn(s, 1, AI_OPTS_SYNC);
+    finishAi(job, { tiles: s.plans[1].tiles, ability: s.plans[1].ability, notes: res ? res.notes : [] });
+  }
+  // План ИИ переносится в настоящую партию; если игрок уже закончил — ход срабатывает
+  function finishAi(job, res) {
+    if (ui.aiJob !== job) return;
+    ui.aiJob = null;
+    const s = ui.state;
+    if (s !== job.game || s.over || s.round !== job.round || s.plans[1].ready) return;
+    for (const t of res.tiles) E.planPlace(s, 1, s.players[1].hand.indexOf(t.cardId), t.x, t.y, t.rot);
+    if (res.ability) E.planAbility(s, 1, res.ability.x != null ? { x: res.ability.x, y: res.ability.y } : null);
+    ui.aiNotes = { round: job.round, notes: res.notes };
+    E.planReady(s, 1);
+    if (s.round !== job.round || s.over) onResolved(job.round);
+    else renderAll();
+  }
+
+  // Двигает партию: ИИ думает в фоне, игрок планирует одновременно
   function step() {
     const s = ui.state;
     if (s.over) { ui.planner = null; renderAll(); setTimeout(showGameOver, 500); return; }
     const round = s.round;
-    if (!s.plans[1].ready) {
-      ui.planner = null; renderAll();
-      ui.aiTimer = setTimeout(() => {
-        if (!s.over && s.round === round && !s.plans[1].ready) { AI.planTurn(s, 1); E.planReady(s, 1); }
-        afterAction(round);
-      }, 30);
-      return;
-    }
-    if (s.plans[0].ready) return; // оба готовы — движок уже разрешил ход
+    if (!s.plans[1].ready && !(ui.aiJob && ui.aiJob.round === round && ui.aiJob.game === s)) startAi();
+    if (s.plans[0].ready) { ui.planner = null; renderAll(); return; } // игрок пропускает ход — ждём ИИ
     ui.planner = 0; resetSelection(); renderAll();
   }
 
-  // После действия: если ход сработал — показать итоги, иначе продолжить планирование
-  function afterAction(round) {
+  // Замысел ИИ раскрывается в хронике, когда ход сработал (сразу после строки «плетения срабатывают»)
+  function revealAiNotes(round) {
     const s = ui.state;
-    if (s.round !== round || s.over) onResolved(round);
-    else step();
+    if (!ui.aiNotes || ui.aiNotes.round !== round) return;
+    const at = s.log.findIndex((l) => l.kind === 'sys' && l.text.startsWith(`— Ход ${round}:`));
+    const lines = ui.aiNotes.notes.map((t) => ({ round, text: `🧠 ИИ ${t}.`, kind: 'ai' }));
+    if (at >= 0) s.log.splice(at + 1, 0, ...lines); else s.log.push(...lines);
+    ui.aiNotes = null;
   }
   function onResolved(round) {
     const s = ui.state;
+    revealAiNotes(round);
     ui.planner = null; resetSelection();
     renderAll();
     for (const c of s.lastCast) {
@@ -275,7 +331,8 @@
     const pi = ui.planner;
     ui.planner = null; resetSelection();
     E.planReady(s, pi);
-    afterAction(round);
+    if (s.round !== round || s.over) onResolved(round);
+    else renderAll(); // ИИ ещё думает — ход сработает, когда он закончит
   }
   function undo() {
     if (!canPlan()) return;
@@ -399,7 +456,7 @@
     else {
       txt = `Ход ${s.round}. Инициатива: <span class="dot" style="background:${PLAYER_COLORS[s.initiative]}"></span>${esc(s.players[s.initiative].name)}`;
       if (ui.planner != null) txt += `. Планирует <b style="color:${PLAYER_COLORS[ui.planner]}">${esc(s.players[ui.planner].name)}</b>`;
-      else if (s.players.some((m, i) => m.ai && !s.plans[i].ready)) txt += '. Противник планирует…';
+      else if (s.players.some((m, i) => m.ai && !s.plans[i].ready)) txt += '. ИИ думает…';
     }
     $('#turn-label').innerHTML = txt;
   }
@@ -777,7 +834,7 @@
       if (E.planAbility(s, ui.planner, null)) renderAll();
     };
     $('#btn-menu').onclick = () => overlay('<h2>Меню</h2><p>Выйти из дуэли? Текущая партия будет потеряна.</p>', [
-      ['Выйти', 'primary', () => { clearTimeout(ui.aiTimer); show('screen-menu'); }], ['Продолжить', 'ghost', null]]);
+      ['Выйти', 'primary', () => { clearTimeout(ui.aiTimer); ui.aiJob = null; show('screen-menu'); }], ['Продолжить', 'ghost', null]]);
     $('#btn-help').onclick = showRules;
     document.addEventListener('keydown', (e) => {
       if (!$('#screen-game').classList.contains('active') || !$('#overlay').classList.contains('hidden')) return;
@@ -796,5 +853,5 @@
 
   initMenu();
   initGameControls();
-  window.DOM_UI = { ui, renderAll, endTurn, undo }; // для отладки и автотестов интерфейса
+  window.DOM_UI = { ui, renderAll, endTurn, undo, aiMode: () => (aiWorker ? 'worker' : aiWorker === null ? 'sync' : 'not started') }; // для отладки и автотестов интерфейса
 })();

@@ -8,26 +8,32 @@
   const ENG = isNode ? require('./engine.js') : root.DOM_ENGINE;
   const { CARD_BY_ID, RULES } = DATA;
 
+  // Веса оценки позиции (подобраны самоигрой, см. docs/SPEC.md §10)
+  const W = {
+    shield: 0.6, mana: 0.45, cards: 0.12, crHp: 0.6, crBonus: 3, golem: 6,
+    frozen: 7, chill: 4, wet: 1.5, wetCryo: 8, burn: 1.2, armor: 0.8,
+    foundation: 0.6, endDecay: 0.75, mineOpen: 0.35, mineClosed: 0.8, pending: 0.85,
+    aggro: 1.0, zonePen: 0.3, hpPen: 0.5,
+  };
   // foeCls — класс противника: против Криоманта быть мокрым опасно — заморозят сразу
-  let opts_manaW = 0.45;
   function mageValue(m, foeCls) {
-    const wetDanger = foeCls === 'cryo' ? 8 : 1.5;
+    const wetDanger = foeCls === 'cryo' ? W.wetCryo : W.wet;
     if (m.neutralized || m.hp <= 0) return -1000;
     // мана: копить выше «потолок − восстановление» бессмысленно — излишек сгорит при восстановлении;
     // плетения: рука всё равно доберётся до 5, ценен только общий запас (колода + рука)
     const useful = Math.max(0, RULES.maxMana - RULES.manaPerTurn);
-    let v = m.hp * 1.0 + m.shield * 0.6 + Math.min(m.mana, useful) * (opts_manaW) + Math.max(0, m.mana - useful) * 0.03 + (m.hand.length + m.deck.length) * 0.12;
-    for (const c of m.creatures) v += c.hp * 0.6 + (c.kind === 'fire' || c.kind === 'storm' || c.kind === 'earth' ? 3 : 1);
-    if (m.creatures.some((c) => c.kind === 'earth')) v += 6; // голем — постоянная броня
+    let v = m.hp * 1.0 + m.shield * W.shield + Math.min(m.mana, useful) * W.mana + Math.max(0, m.mana - useful) * 0.03 + (m.hand.length + m.deck.length) * W.cards;
+    for (const c of m.creatures) v += c.hp * W.crHp + (c.kind === 'fire' || c.kind === 'storm' || c.kind === 'earth' ? W.crBonus : 1);
+    if (m.creatures.some((c) => c.kind === 'earth')) v += W.golem; // голем — постоянная броня
     const s = (m.creatures[0] || m).statuses;
-    if (m.statuses.frozen) v -= 7;
+    if (m.statuses.frozen) v -= W.frozen;
     if (m.statuses.stun) v -= 5;
-    if (s.chill) v -= 4;
+    if (s.chill) v -= W.chill;
     if (s.wet) v -= wetDanger;
-    if (s.burn) v -= 1.2 * s.burn;
+    if (s.burn) v -= W.burn * s.burn;
     if (m.statuses.mire) v -= 1.5 * m.statuses.mire;
     if (m.statuses.blind) v -= 2;
-    if (m.statuses.armor) v += 0.8 * m.statuses.armor;
+    if (m.statuses.armor) v += W.armor * m.statuses.armor;
     v += Math.min(m.ash.length, 10) * 0.05;
     return v;
   }
@@ -115,14 +121,14 @@
           if (!n || n.burnt || (ids.has(n.id) && (dx || dy))) continue;
           if (n.owner === me) mine++; else theirs++;
         }
-        v += (ends ? 0.35 : 0.8) * (theirs - mine);
+        v += (ends ? W.mineOpen : W.mineClosed) * (theirs - mine);
         continue;
       }
       const sign = builder === me ? 1 : -1;
       if (!r.actionIds.length && !r.essIds.length) {
         if (!ends) { v -= 1.0; continue; } // пустышка
         // заготовка (фокус, связующие): ценна как основа будущего узора
-        v += sign * (0.6 + 0.25 * g.length) * (r.beams.length ? 1.3 : 1);
+        v += sign * (W.foundation + 0.25 * g.length) * (r.beams.length ? 1.3 : 1);
         continue;
       }
       let val;
@@ -139,7 +145,7 @@
       } else {
         val = 0.6 * recipeValue(state, Object.assign({}, r, { beamPower: future }), me, [{ target: 1 - builder }]);
       }
-      const w = Math.pow(0.75, ends);
+      const w = Math.pow(W.endDecay, ends);
       v += val * w;
     }
     // заряженные (отсроченные) узоры почти наверняка сработают
@@ -148,7 +154,7 @@
       const g = p.ids.map((id) => byId.get(id));
       if (g.some((t) => !t || t.burnt)) continue;
       const r = ENG.analyze(state, g, p.who);
-      if (r.kind === 'spell') v += 0.85 * recipeValue(state, r, me, r.beams);
+      if (r.kind === 'spell') v += W.pending * recipeValue(state, r, me, r.beams);
     }
     return v;
   }
@@ -160,7 +166,7 @@
       return -100000;
     }
     const P = state.players;
-    return mageValue(P[me], P[1 - me].cls) - mageValue(P[1 - me], P[me].cls) + boardPotential(state, me);
+    return mageValue(P[me], P[1 - me].cls) - W.aggro * mageValue(P[1 - me], P[me].cls) + boardPotential(state, me);
   }
 
   // Быстрая оценка: поле с планом игрока, без срабатывания (без копирования состояния)
@@ -169,36 +175,94 @@
   }
 
   // Полная оценка: план выкладывается и ход срабатывает (соперник — пустой план; его план скрыт)
-  // oppTiles — предсказанный план противника (или пустой)
-  function fullScore(state, me, oppTiles) {
+  // opp — предсказанный план противника { tiles, ability } (или null — пустой план)
+  function fullScore(state, me, opp) {
     const s = ENG.clone(state);
     s.quiet = true;
-    s.plans[1 - me] = { tiles: oppTiles ? oppTiles.map((t) => Object.assign({}, t)) : [], ability: null, ready: false, skip: false };
+    s.plans[1 - me] = { tiles: opp ? opp.tiles.map((t) => Object.assign({}, t)) : [], ability: opp && opp.ability ? Object.assign({}, opp.ability) : null, ready: false, skip: false };
     ENG.resolveRound(s);
     return evaluate(s, me);
   }
-  // Устойчивая оценка: среднее между «противник ничего не сделал» и «сделал предсказанное»
-  function robustScore(state, me, oppTiles) {
-    const a = fullScore(state, me, null);
-    return oppTiles && oppTiles.length ? 0.5 * a + 0.5 * fullScore(state, me, oppTiles) : a;
+  // Устойчивая оценка плана: против «противник ничего не сделал» и против каждого предсказания.
+  // Среднее плюс штраф за худший случай — план должен быть хорош при любом разумном ответе.
+  function robustScore(state, me, preds) {
+    const vals = [fullScore(state, me, null)];
+    for (const p of preds || []) vals.push(fullScore(state, me, p));
+    if (vals.length === 1) return vals[0];
+    const predMean = vals.slice(1).reduce((x, y) => x + y, 0) / (vals.length - 1);
+    return 0.25 * vals[0] + 0.5 * predMean + 0.25 * Math.min(...vals);
   }
 
-  // Предсказание хода противника: его рука скрыта, поэтому берём случайную руку того же размера
-  // из всех его ещё не сыгранных плетений (рука + колода) и планируем за него упрощённым поиском.
-  function predictOpponent(state, me) {
+  // Предсказания хода противника: его рука скрыта, поэтому несколько раз берём случайную руку того же
+  // размера из всех его ещё не сыгранных плетений (рука + колода) и планируем за него упрощённым поиском.
+  function predictOpponent(state, me, samples, budgetMs) {
     const o = 1 - me;
-    if (state.plans[o].ready && !state.plans[o].tiles.length) return null;
+    if (state.plans[o].skip) return [];
+    const out = [];
+    for (let k = 0; k < samples; k++) {
+      const s = ENG.clone(state);
+      s.quiet = true;
+      const op = s.players[o];
+      const pool = op.hand.concat(op.deck);
+      const n = op.hand.length;
+      for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+      op.hand = pool.slice(0, n);
+      s.plans[o] = { tiles: [], ability: null, ready: false, skip: false };
+      s.plans[me] = { tiles: [], ability: null, ready: false, skip: false };
+      planTurn(s, o, { width: 2, budgetMs, verify: 6, predict: false, threats: false, explain: false, lookahead: 0, noise: 0.3 });
+      out.push({ tiles: s.plans[o].tiles, ability: s.plans[o].ability });
+    }
+    return out;
+  }
+
+  // Скрыть то, чего ИИ знать не может: порядок колод и руку противника (берётся случайная из его плетений)
+  function hideInfo(s, me) {
+    const shuffle = (arr) => { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; };
+    shuffle(s.players[me].deck);
+    const op = s.players[1 - me];
+    const pool = shuffle(op.hand.concat(op.deck));
+    op.hand = pool.slice(0, op.hand.length);
+    op.deck = pool.slice(op.hand.length);
+  }
+
+  // Взгляд на ход вперёд: ход срабатывает (с планом противника opp), затем оба мага
+  // планируют следующий ход упрощённым поиском, он тоже срабатывает — оцениваем итог.
+  // Так ИИ видит, что заготовку можно замкнуть в следующий ход, а недостроенный узор — перехватят.
+  function lookahead(state, me, opp, budgetMs) {
     const s = ENG.clone(state);
     s.quiet = true;
-    const op = s.players[o];
-    const pool = op.hand.concat(op.deck);
-    const n = op.hand.length;
-    for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
-    op.hand = pool.slice(0, n);
-    s.plans[o] = { tiles: [], ability: null, ready: false, skip: false };
-    s.plans[me] = { tiles: [], ability: null, ready: false, skip: false };
-    planTurn(s, o, { width: 2, budgetMs: 150, verify: 6, predict: false, ability: false });
-    return s.plans[o].tiles;
+    hideInfo(s, me);
+    s.plans[1 - me] = { tiles: opp ? opp.tiles.map((t) => Object.assign({}, t)) : [], ability: opp && opp.ability ? Object.assign({}, opp.ability) : null, ready: false, skip: false };
+    ENG.resolveRound(s);
+    if (s.over) return evaluate(s, me);
+    hideInfo(s, me);
+    const mini = { width: 2, budgetMs, verify: 5, predict: false, threats: false, explain: false, lookahead: 0, noise: 0.1 };
+    for (const pi of [me, 1 - me]) if (!s.over && !s.plans[pi].ready) planTurn(s, pi, mini);
+    if (!s.over) {
+      for (const pi of [0, 1]) s.plans[pi].ready = true;
+      ENG.resolveRound(s);
+    }
+    return evaluate(s, me);
+  }
+
+  // Угрозы: узоры противника с 1–2 открытыми связями, которые, если он их замкнёт, навредят нам.
+  // Возвращает клетки их открытых связей — туда ищутся прицельные ответы.
+  function threatCells(state, me) {
+    const foe = 1 - me;
+    const cells = new Set();
+    for (const g of ENG.activeGroups(state)) {
+      if (g.some((t) => t.charge)) continue;
+      const theirs = g.filter((t) => t.owner === foe).length;
+      if (theirs * 2 < g.length) continue;
+      const ends = ENG.openEnds(state, g);
+      if (!ends.length || ends.length > 2) continue;
+      const r = ENG.analyze(state, g, foe);
+      if (r.kind !== 'spell' || !r.beams.length) continue;
+      const future = RULES.power(g.length + ends.length);
+      const v = recipeValue(state, Object.assign({}, r, { beamPower: Math.max(1, Math.floor(future / r.beams.length)) }), me, r.beams);
+      if (v < -2) for (const e of ends) cells.add(e.x + ',' + e.y);
+    }
+    return cells;
   }
 
   // Кандидатные клетки: рядом с активными плетениями (там узоры растут и замыкаются)
@@ -222,7 +286,7 @@
   // Штраф выкладки: дальность (дорогая мана) и оплата здоровьем — сверх того, что видно в оценке
   function movePenalty(state, me, mv) {
     const cost = ENG.placeCost(state, me, state.players[me].hand[mv.handIndex], mv.x);
-    return 0.3 * cost.zone + 0.5 * ENG.paySplit(state.players[me], cost.total).hp;
+    return W.zonePen * cost.zone + W.hpPen * ENG.paySplit(state.players[me], cost.total).hp;
   }
 
   const planKey = (st, me) => st.plans[me].tiles.map((t) => `${t.x},${t.y},${t.cardId},${t.conns}`).sort().join('|');
@@ -237,11 +301,11 @@
     const width = opts.width || 5;
     const budget = opts.budgetMs || 900;
     const maxTiles = opts.maxTiles || RULES.maxHand;
-    const t0 = Date.now();
     const plan0 = state.plans[me];
-    if (plan0.ready || plan0.skip) return;
+    if (plan0.ready || plan0.skip) return null;
 
-    const opp = opts.predict === false ? null : predictOpponent(state, me);
+    const preds = opts.predict === false ? [] : predictOpponent(state, me, opts.samples || 3, opts.predictMs || 120);
+    const t0 = Date.now();
     const root = { s: ENG.clone(state), q: 0, pen: 0 };
     root.s.quiet = true;
     root.q = quickScore(root.s, me);
@@ -277,8 +341,39 @@
     if (!finalists.includes(root)) finalists.push(root);
     let best = root, bestScore = -Infinity;
     for (const n of finalists) {
-      const f = robustScore(n.s, me, opp) - n.pen;
-      if (f > bestScore) { bestScore = f; best = n; }
+      n.f = robustScore(n.s, me, preds) - n.pen;
+      if (n.f > bestScore) { bestScore = n.f; best = n; }
+    }
+    // Прицельные ответы на угрозы: к лучшим планам добавляем по плетению в клетки открытых связей
+    // опасных узоров противника (перехват, взрыв, гашение стихии, преждевременное замыкание)
+    if (opts.threats !== false) {
+      const tc = threatCells(state, me);
+      if (tc.size) {
+        finalists.sort((a, b) => b.f - a.f);
+        for (const n of finalists.slice(0, 3)) {
+          for (const mv of ENG.planMoves(n.s, me)) {
+            if (!tc.has(mv.x + ',' + mv.y)) continue;
+            const s2 = ENG.clone(n.s);
+            const pen = n.pen + movePenalty(s2, me, mv);
+            if (!ENG.planPlace(s2, me, mv.handIndex, mv.x, mv.y, mv.rot)) continue;
+            const f = robustScore(s2, me, preds) - pen;
+            if (f > bestScore) { bestScore = f; best = { s: s2, pen, f }; }
+            if (f > bestScore - 3) finalists.push({ s: s2, pen, f });
+          }
+        }
+      }
+    }
+    // Взгляд на ход вперёд для нескольких лучших планов: итог = среднее между «после этого хода»
+    // и «после следующего» (против одного из предсказаний)
+    const K = opts.lookahead != null ? opts.lookahead : 4;
+    if (K > 0) {
+      finalists.sort((a, b) => b.f - a.f);
+      let bestLa = -Infinity;
+      for (const n of finalists.slice(0, K)) {
+        const la = lookahead(n.s, me, preds[0] || null, opts.lookMs || 70) - n.pen;
+        const v = 0.5 * n.f + 0.5 * la;
+        if (v > bestLa) { bestLa = v; best = n; }
+      }
     }
     // Переносим выбранный план в настоящее состояние
     for (const t of best.s.plans[me].tiles) {
@@ -289,21 +384,67 @@
     // Способность: применить, если это улучшает итог хода
     if (opts.ability !== false && ENG.canUseAbility(state, me)) {
       const ab = ENG.abilityOf(state.players[me]);
-      const base = robustScore(state, me, opp);
+      const base = robustScore(state, me, preds);
       let bestAb = null, bestAbScore = base + 0.3;
       const targets = ab.target === 'tile' ? ENG.abilityTargets(state).map(([x, y]) => ({ x, y })) : [null];
       for (const tg of targets.slice(0, 60)) {
         const s = ENG.clone(state);
         s.quiet = true;
         if (!ENG.planAbility(s, me, tg)) continue;
-        const f = robustScore(s, me, opp);
+        const f = robustScore(s, me, preds);
         if (f > bestAbScore) { bestAbScore = f; bestAb = tg || {}; }
       }
       if (bestAb) ENG.planAbility(state, me, bestAb.x != null ? bestAb : null);
     }
+    return opts.explain === false ? null : { notes: explainPlan(state, me) };
   }
 
-  const api = { planTurn, evaluate };
+  // Объяснение плана: что ИИ делает каждым узором, который затрагивает его план (для хроники и отладки)
+  function explainPlan(state, me) {
+    const notes = [];
+    const plan = state.plans[me];
+    const view = ENG.viewState(state, me);
+    const planned = new Set(plan.tiles.map((t) => t.x + ',' + t.y));
+    const seen = new Set();
+    for (const pt of plan.tiles) {
+      const t0 = ENG.cell(view, pt.x, pt.y);
+      if (!t0 || seen.has(t0.id)) continue;
+      const g = ENG.groupOf(view, t0);
+      g.forEach((q) => seen.add(q.id));
+      const added = g.filter((q) => planned.has(q.x + ',' + q.y)).length;
+      const theirs = g.filter((q) => q.owner !== me).length;
+      const oldMine = g.length - theirs - added;
+      const his = theirs > 0 && theirs >= oldMine; // узор был в основном чужим
+      const ends = ENG.openEnds(view, g).length;
+      const r = ENG.analyze(view, g, me);
+      const what = ENG.forecast(view, g, me).parts.join('; ');
+      const tiles = `${added} плет.`;
+      let n;
+      if (r.kind === 'unstable') {
+        n = his ? `взрывает ваш узор (${tiles}: ${r.reason})${ends ? ', рванёт, когда узор замкнут' : ''}` : `закладывает нестабильный узор-мину (${r.reason})`;
+      } else if (!ends) {
+        if (r.kind !== 'spell') n = his ? `замыкает ваш узор раньше времени — он рассеется (${tiles})` : `замыкает пустой узор (${tiles})`;
+        else if (r.delay) n = `заряжает отсроченное «${r.name}» (${tiles}): ${what}`;
+        else n = (his ? `перехватывает ваш узор и замыкает: «${r.name}»` : `замыкает «${r.name}»`) + ` (${tiles}): ${what}`;
+      } else if (his) {
+        n = r.neutralized.length ? `гасит стихию вашего узора противоположной (${tiles})` : `встраивается в ваш узор (${tiles}); если замкнуть: ${what}`;
+      } else if (r.kind !== 'spell') {
+        n = `закладывает основу узора (${tiles}, открытых связей: ${ends})`;
+      } else {
+        n = `готовит «${r.name}» (${tiles}, открытых связей: ${ends}); если замкнуть: ${what}`;
+      }
+      notes.push(n);
+    }
+    if (plan.ability) {
+      const ab = ENG.abilityOf(state.players[me]);
+      const t = plan.ability.x != null ? ENG.cell(state, plan.ability.x, plan.ability.y) : null;
+      notes.push(`способность «${ab.name}»` + (t ? ` по «${CARD_BY_ID[t.cardId].name}» (${t.x + 1}:${t.y + 1})` : ''));
+    }
+    if (!notes.length) notes.push('копит ману и плетения');
+    return notes;
+  }
+
+  const api = { planTurn, evaluate, explainPlan, W };
   if (isNode) module.exports = api;
   else root.DOM_AI = api;
 })(typeof self !== 'undefined' ? self : this);
