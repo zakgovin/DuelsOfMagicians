@@ -19,19 +19,28 @@
             <div class="pcfg p0">
               <label>Игрок, слева</label>
               <select id="class-0" aria-label="Ваш класс"></select>
-              <select id="deck-0" aria-label="Ваша колода"></select>
-              <button class="ghost small" data-build="0">Собрать колоду…</button>
+              <select id="deck-0" aria-label="Ваш гримуар"></select>
+              <button class="ghost small" data-build="0">Собрать гримуар…</button>
               <div class="class-hint" id="class-hint-0"></div>
             </div>
             <div class="pcfg p1">
               <label>ИИ, справа</label>
               <select id="class-1" aria-label="Класс ИИ"></select>
-              <select id="deck-1" aria-label="Колода ИИ"></select>
-              <button class="ghost small" data-build="1">Собрать колоду…</button>
+              <select id="deck-1" aria-label="Гримуар ИИ"></select>
+              <button class="ghost small" data-build="1">Собрать гримуар…</button>
               <div class="class-hint" id="class-hint-1"></div>
             </div>
           </div>
 
+        </div>
+
+        <div class="field">
+          <label>Гримуар ИИ</label>
+          <div class="seg" id="opt-grimoire">
+            <button data-v="open" class="on">Открыт</button>
+            <button data-v="hidden">Скрыт</button>
+          </div>
+          <div class="class-hint">Открыт — вы видите гримуар ИИ, а он знает ваш. Скрыт — никто не знает чужого.</div>
         </div>
 
         <div class="menu-actions">
@@ -45,7 +54,7 @@
     <section id="screen-builder" class="screen">
       <header class="bar">
         <button class="ghost small" id="builder-back">← Назад</button>
-        <h2>Колода: <span id="builder-who"></span></h2>
+        <h2>Гримуар: <span id="builder-who"></span></h2>
         <div class="bar-right">
           <select id="builder-preset"></select>
           <span id="builder-count" class="pill"></span>

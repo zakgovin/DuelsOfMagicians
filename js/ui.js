@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const D = window.DOM_DATA, E = window.DOM_ENGINE, AI = window.DOM_AI;
-  const { CARDS, CARD_BY_ID, COMPONENTS, ELEMENTS, PRESET_DECKS, RULES } = D;
+  const { CARDS, CARD_BY_ID, COMPONENTS, ELEMENTS, PRESET_GRIMOIRES, RULES } = D;
 
   const $ = (s) => document.querySelector(s);
   const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
@@ -21,11 +21,11 @@
     force: 'чистая сила: урон = мощь × 1,5 мимо брони, гасит на пути вдвое больше; стихии не действуют',
     construct: 'Барьер: неживое создание, здоровье мощь + 2, встаёт первым, статусов не принимает',
     age: 'в противника — старение: урон = мощь мимо щита, брони и созданий; в себя — омоложение: +мощь + 2 здоровья, статусы сняты',
-    charm: 'первое живое создание цели переходит к замкнувшему (если мощь × 2 ≥ его здоровья, иначе урон ему = мощь); нет созданий — цель теряет ману = мощь',
+    charm: 'первое живое создание цели переходит к замкнувшему (если мощь × 2 ≥ его здоровья, иначе урон ему = мощь); нет созданий — Искушение: цель теряет заряд самого дорогого плетения',
     reflect: 'на себя — Зеркало: следующее вредное заклинание уйдёт в противника; в противника — Захват: его следующее полезное заклинание достанется вам',
-    divine: 'цель смотрит 2 + мощь/3 верхних плетений колоды и одно берёт в руку',
+    divine: 'цель выбирает одно из израсходованных плетений (из 2 + мощь/3) — его заряд возвращается сразу',
     foresee: 'в следующий ход цель видит одно плетение из скрытого плана противника',
-    insight: 'пепел цели замешивается в её колоду, затем она добирает 1 + мощь/3 плетений (+1 за стихию), рука до 8',
+    insight: 'цель досрочно восстанавливает 1 + мощь/3 израсходованных зарядов (+1 за стихию)',
     channel: `цель восстанавливает мощь + 2 маны (+2 за стихию), не выше ${RULES.maxMana}`,
     none: 'чары: эффекты стихии без урона',
   };
@@ -95,19 +95,18 @@
   const classTitle = (c) => `${CLASSES[c].glyph} ${CLASSES[c].name} (${CLASSES[c].school}, ${CLASSES[c].archetype.toLowerCase()})`;
   const classHint = (c) => { const k = CLASSES[c], ab = k.ability; return `${k.school}: ${k.desc}. Способность «${ab.name}» (${abilityCost(ab)}): ${ab.desc}`; };
   const abilityCost = (ab) => ab.hpCost ? `${ab.hpCost}♥` : `${ab.cost}✦`;
-  // Колоды школы: три готовые (агро, баланс, контроль) + собранные игроком для этой школы
+  // Гримуары школы: три готовых (агро, баланс, контроль) + собранные игроком для этой школы
   function decksFor(cls) {
     const out = [];
-    for (const d of Object.values(PRESET_DECKS)) if (d.cls === cls) out.push({ key: 'preset:' + d.key, cls, name: `Готовая, ${d.archetype.toLowerCase()}: ${d.desc}`, cards: d.cards });
-    const custom = store.get('dom3_custom_decks', {});
+    for (const g of Object.values(PRESET_GRIMOIRES)) if (g.cls === cls) out.push({ key: 'preset:' + g.key, cls, name: `Готовый, ${g.archetype.toLowerCase()}: ${g.desc}`, entries: g.entries });
+    const custom = store.get('dom3_custom_grimoires', {});
     for (const [k, v] of Object.entries(custom)) {
-      if (v.cls !== cls || v.cards.length !== RULES.deckSize) continue;
-      if (!v.cards.every((id) => CARD_BY_ID[id] && D.cardAllowed(CARD_BY_ID[id], cls))) continue;
-      out.push({ key: 'custom:' + k, cls, name: '★ ' + v.name, cards: v.cards });
+      if (v.cls !== cls || !Array.isArray(v.entries) || D.grimoireError(v.entries, cls)) continue;
+      out.push({ key: 'custom:' + k, cls, name: '★ ' + v.name, entries: v.entries });
     }
     return out;
   }
-  function deckFor(cls, key) { const list = decksFor(cls); return list.find((d) => d.key === key) || list.find((d) => d.key === 'preset:' + D.defaultDeck(cls)) || list[0]; }
+  function deckFor(cls, key) { const list = decksFor(cls); return list.find((d) => d.key === key) || list.find((d) => d.key === 'preset:' + D.defaultGrimoire(cls)) || list[0]; }
 
   // ---------- Меню ----------
   // Игрок всегда слева, ИИ — справа
@@ -117,7 +116,8 @@
     classes: Array.isArray(saved.classes) && saved.classes.every((c) => CLASSES[c]) ? saved.classes : ['druid', 'elemental'],
     decks: Array.isArray(saved.decks) ? saved.decks : [],
   };
-  for (const i of [0, 1]) if (!setup.decks[i] || !decksFor(setup.classes[i]).some((d) => d.key === setup.decks[i])) setup.decks[i] = 'preset:' + D.defaultDeck(setup.classes[i]);
+  for (const i of [0, 1]) if (!setup.decks[i] || !decksFor(setup.classes[i]).some((d) => d.key === setup.decks[i])) setup.decks[i] = 'preset:' + D.defaultGrimoire(setup.classes[i]);
+  setup.openGrimoire = saved.openGrimoire !== false; // опция: гримуар ИИ открыт (и ИИ знает ваш) или скрыт
   function fillSelect(sel, items, value) {
     sel.innerHTML = '';
     for (const [v, label] of items) { const o = el('option', null, esc(label)); o.value = v; sel.appendChild(o); }
@@ -136,9 +136,13 @@
   }
   function initMenu() {
     for (const i of [0, 1]) {
-      $('#class-' + i).onchange = (e) => { setup.classes[i] = e.target.value; setup.decks[i] = 'preset:' + D.defaultDeck(e.target.value); refreshMenu(); };
+      $('#class-' + i).onchange = (e) => { setup.classes[i] = e.target.value; setup.decks[i] = 'preset:' + D.defaultGrimoire(e.target.value); refreshMenu(); };
       $('#deck-' + i).onchange = (e) => { setup.decks[i] = e.target.value; store.set('dom3_setup', setup); };
     }
+    document.querySelectorAll('#opt-grimoire button').forEach((b) => {
+      b.classList.toggle('on', (b.dataset.v === 'open') === setup.openGrimoire);
+      b.onclick = () => { setup.openGrimoire = b.dataset.v === 'open'; document.querySelectorAll('#opt-grimoire button').forEach((x) => x.classList.toggle('on', x === b)); store.set('dom3_setup', setup); };
+    });
     document.querySelectorAll('[data-build]').forEach((b) => (b.onclick = () => openBuilder(+b.dataset.build)));
     $('#btn-start').onclick = startGame;
     $('#btn-rules').onclick = showRules;
@@ -146,19 +150,21 @@
   }
   function show(id) { document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === id)); }
 
-  // ---------- Конструктор колоды ----------
+  // ---------- Конструктор гримуара ----------
+  // counts — заряды по видам плетений; связующие есть всегда и в гримуар не входят
   const builder = { who: 0, cls: 'elemental', counts: {}, filter: 'all' };
-  function loadCounts(cards) { builder.counts = {}; for (const id of cards) builder.counts[id] = (builder.counts[id] || 0) + 1; }
+  function loadCounts(entries) { builder.counts = {}; for (const e of entries) builder.counts[e.cardId] = e.charges; }
+  const builderEntries = () => Object.entries(builder.counts).filter(([, n]) => n > 0).map(([cardId, charges]) => ({ cardId, charges }));
   function openBuilder(who) {
     builder.who = who;
     builder.cls = setup.classes[who];
-    loadCounts(deckFor(builder.cls, setup.decks[who]).cards);
+    loadCounts(deckFor(builder.cls, setup.decks[who]).entries);
     const ab = CLASSES[builder.cls].ability;
-    $('#builder-who').innerHTML = `${NAMES[who]} — ${classTitle(builder.cls)} <span class="class-hint">способность «${ab.name}» (${abilityCost(ab)}): ${ab.desc}</span>`;
+    $('#builder-who').innerHTML = `${NAMES[who]} — ${classTitle(builder.cls)} <span class="class-hint">способность «${ab.name}» (${abilityCost(ab)}): ${ab.desc}. Связующие (${D.LINK_IDS.map((id) => CARD_BY_ID[id].name).join(', ')}) есть всегда.</span>`;
     const ps = $('#builder-preset');
-    ps.innerHTML = '<option value="">Загрузить готовую…</option>';
+    ps.innerHTML = '<option value="">Загрузить готовый…</option>';
     for (const d of decksFor(builder.cls)) { const o = el('option', null, esc(d.name)); o.value = d.key; ps.appendChild(o); }
-    ps.onchange = () => { if (!ps.value) return; loadCounts(deckFor(builder.cls, ps.value).cards); ps.value = ''; renderBuilder(); };
+    ps.onchange = () => { if (!ps.value) return; loadCounts(deckFor(builder.cls, ps.value).entries); ps.value = ''; renderBuilder(); };
     document.querySelectorAll('#builder-filters button').forEach((b) => {
       b.onclick = () => { builder.filter = b.dataset.f; document.querySelectorAll('#builder-filters button').forEach((x) => x.classList.toggle('on', x === b)); renderBuilder(); };
     });
@@ -167,12 +173,13 @@
     renderBuilder();
     show('screen-builder');
   }
-  const builderTotal = () => Object.values(builder.counts).reduce((a, b) => a + b, 0);
   function renderBuilder() {
     const col = $('#collection');
     col.innerHTML = '';
-    // сначала классовые плетения, потом нейтральные
-    const pool = CARDS.filter((c) => D.cardAllowed(c, builder.cls)).sort((a, b) => (b.classes.length ? 1 : 0) - (a.classes.length ? 1 : 0));
+    const entries = builderEntries();
+    const threads = D.threadCost(entries), types = entries.length;
+    // сначала плетения школы, потом нейтральные; связующие не показываем — они есть всегда
+    const pool = CARDS.filter((c) => D.cardAllowed(c, builder.cls) && !D.isLink(c.id)).sort((a, b) => (b.classes.length ? 1 : 0) - (a.classes.length ? 1 : 0));
     for (const card of pool) {
       if (builder.filter !== 'all' && cardKind(card) !== builder.filter && !card.comps.some((c) => COMPONENTS[c].kind === builder.filter)) continue;
       const n = builder.counts[card.id] || 0;
@@ -180,32 +187,32 @@
       const tag = card.classes.length ? `<div class="class-hint">${card.classes.map((c) => CLASSES[c].glyph + ' ' + CLASSES[c].name).join(', ')}</div>` : '<div class="class-hint">нейтральное</div>';
       box.innerHTML = `${tileSVG(card.conns, card.comps, null, false)}
         <div class="cname">${card.name}</div>${tag}
-        <div class="cdesc">${cardRules(card)}<br>связей: ${popcount(card.conns)}, мана: ${card.cost}</div>`;
+        <div class="cdesc">${cardRules(card)}<br>связей: ${popcount(card.conns)}, мана: ${card.cost}, заряд стоит нитей: ${card.cost}</div>`;
       const ctr = el('div', 'counter');
       const minus = el('button', null, '−'), plus = el('button', null, '+'), num = el('span', null, String(n));
-      minus.setAttribute('aria-label', 'Убрать ' + card.name); plus.setAttribute('aria-label', 'Добавить ' + card.name);
+      minus.setAttribute('aria-label', 'Убрать заряд ' + card.name); plus.setAttribute('aria-label', 'Добавить заряд ' + card.name);
+      const canAdd = n < RULES.maxCharges && threads + card.cost <= RULES.threadBudget && (n > 0 || types < RULES.grimoireTypes);
       minus.onclick = () => { if (n > 0) { builder.counts[card.id] = n - 1; renderBuilder(); } };
-      plus.onclick = () => { if (n < RULES.maxCopies && builderTotal() < RULES.deckSize) { builder.counts[card.id] = n + 1; renderBuilder(); } };
+      plus.onclick = () => { if (canAdd) { builder.counts[card.id] = n + 1; renderBuilder(); } };
       minus.disabled = n === 0;
-      plus.disabled = n >= RULES.maxCopies || builderTotal() >= RULES.deckSize;
+      plus.disabled = !canAdd;
       ctr.append(minus, num, plus);
       box.appendChild(ctr);
       col.appendChild(box);
     }
-    const t = builderTotal();
     const c = $('#builder-count');
-    c.textContent = `${t} / ${RULES.deckSize}`;
-    c.className = 'pill ' + (t === RULES.deckSize ? 'good' : 'bad');
-    $('#builder-save').disabled = t !== RULES.deckSize;
+    c.textContent = `нити ${threads}/${RULES.threadBudget}, видов ${types}/${RULES.grimoireTypes}`;
+    const ok = !D.grimoireError(entries, builder.cls);
+    c.className = 'pill ' + (ok ? 'good' : 'bad');
+    $('#builder-save').disabled = !ok;
   }
   function saveBuilder() {
-    const cards = [];
-    for (const [id, n] of Object.entries(builder.counts)) for (let i = 0; i < n; i++) cards.push(id);
-    if (cards.length !== RULES.deckSize) return;
-    const custom = store.get('dom3_custom_decks', {});
+    const entries = builderEntries();
+    if (D.grimoireError(entries, builder.cls)) return;
+    const custom = store.get('dom3_custom_grimoires', {});
     const key = builder.cls + '-p' + builder.who;
-    custom[key] = { cls: builder.cls, name: `${CLASSES[builder.cls].name}: колода ${builder.who ? 'ИИ' : 'игрока'}`, cards };
-    store.set('dom3_custom_decks', custom);
+    custom[key] = { cls: builder.cls, name: `${CLASSES[builder.cls].name}: гримуар ${builder.who ? 'ИИ' : 'игрока'}`, entries };
+    store.set('dom3_custom_grimoires', custom);
     setup.decks[builder.who] = 'custom:' + key;
     refreshMenu();
     show('screen-menu');
@@ -232,7 +239,7 @@
     clearTimeout(ui.aiTimer);
     ui.aiJob = null; ui.aiNotes = null;
     ui.state = E.createGame({
-      decks: [deckFor(setup.classes[0], setup.decks[0]).cards, deckFor(setup.classes[1], setup.decks[1]).cards],
+      grimoires: [deckFor(setup.classes[0], setup.decks[0]).entries, deckFor(setup.classes[1], setup.decks[1]).entries],
       players: [{ name: NAMES[0], cls: setup.classes[0] }, { name: NAMES[1], cls: setup.classes[1], ai: true }],
     });
     resetSelection(); ui.planner = null;
@@ -278,7 +285,7 @@
     ui.aiJob = job;
     const w = getWorker();
     if (w) {
-      try { w.postMessage({ id: job.id, state: aiView(s), me: 1, opts: Object.assign({ known: job.known }, AI_OPTS_WORKER) }); return; } catch (err) { aiWorker = null; }
+      try { w.postMessage({ id: job.id, state: aiView(s), me: 1, opts: Object.assign({ known: job.known, hidden: !setup.openGrimoire }, AI_OPTS_WORKER) }); return; } catch (err) { aiWorker = null; }
     }
     ui.aiTimer = setTimeout(() => runAiSync(job), 30);
   }
@@ -290,7 +297,7 @@
   }
   function runAiSync(job) {
     const s = aiView(job.game);
-    const res = AI.planTurn(s, 1, Object.assign({ known: job.known }, AI_OPTS_SYNC));
+    const res = AI.planTurn(s, 1, Object.assign({ known: job.known, hidden: !setup.openGrimoire }, AI_OPTS_SYNC));
     finishAi(job, { tiles: s.plans[1].tiles, ability: s.plans[1].ability, notes: res ? res.notes : [] });
   }
   // План ИИ переносится в настоящую партию; если игрок уже закончил — ход срабатывает
@@ -327,12 +334,12 @@
     if (aiWaits) flashInfo('<span class="spell">👁 У ИИ Предвидение:</span> он увидит одно плетение из вашего плана и будет думать после вас.');
     if (s.players[0].prophecy && s.players[0].prophecy.length) showProphecy();
   }
-  // Прорицание: выбрать одно из отложенных плетений в руку
+  // Прорицание: выбрать израсходованное плетение, чей заряд вернётся сразу
   function showProphecy() {
     const s = ui.state;
     const list = s.players[0].prophecy;
     const cards = list.map((id) => { const c = CARD_BY_ID[id]; return `<div class="hcard">${tileSVG(c.conns, c.comps, 0, false)}<div class="cname">${c.name}</div><div class="small-muted">${cardDesc(c)}</div></div>`; }).join('');
-    overlay(`<h2>☉ Прорицание</h2><p>Выберите плетение, которое возьмёте в руку; остальные уйдут под низ колоды.</p><div class="hand" style="min-height:0">${cards}</div>`,
+    overlay(`<h2>☉ Прорицание</h2><p>Выберите плетение — его заряд вернётся в гримуар сразу.</p><div class="hand" style="min-height:0">${cards}</div>`,
       list.map((id, i) => [CARD_BY_ID[id].name, i ? 'ghost' : 'primary', () => { E.chooseProphecy(s, 0, i); renderAll(); }]));
   }
 
@@ -479,9 +486,12 @@
     return { kind: 'empty' };
   }
 
+  // Цвет траектории: красная — вред, зелёная — польза. Старение и Зеркало вредны, если летят в противника.
   function beamClass(r) {
     if (r.kind !== 'spell') return 'neutral';
-    return r.action && r.action !== 'strike' ? 'benef' : '';
+    if (!r.action || ['strike', 'force', 'charm'].includes(r.action)) return '';
+    if (r.action === 'age' || r.action === 'reflect') return r.beams.some((b) => b.target != null && b.target !== r.closer) ? '' : 'benef';
+    return 'benef';
   }
 
   // ---------- Рендер ----------
@@ -518,14 +528,20 @@
       <div class="mstat" title="Здоровье">♥ <div class="barv hp"><i style="width:${Math.max(0, m.hp) / RULES.maxHp * 100}%"></i></div><b>${m.hp}</b></div>
       <div class="mstat" title="Мана (максимум ${RULES.maxMana}, +${RULES.manaPerTurn} за ход)">✦ <div class="barv mana"><i style="width:${Math.min(100, m.mana / RULES.maxMana * 100)}%"></i></div><b>${m.mana}</b></div>
       <div class="mstat" title="Щит поглощает урон до здоровья">⛨ щит <b>${m.shield}</b></div>
-      <div class="mstat minor">рука <b>${m.hand.length}</b></div>
-      <div class="mstat minor">колода <b>${m.deck.length}</b></div>
-      <div class="mstat minor" title="Выгоревшие плетения; Прозрение замешивает их обратно">пепел <b>${m.ash.length}</b></div>
-      <div class="mstat compact">рука ${m.hand.length}, колода ${m.deck.length}, пепел ${m.ash.length}</div>
+      <div class="mstat minor" title="Заряды плетений гримуара (связующие есть всегда)">заряды <b>${charges(m)}</b></div>
+      <div class="mstat minor" title="Заряды выгоревших плетений, которые скоро вернутся">перезарядка <b>${m.recharge.length}</b></div>
+      <div class="mstat compact">заряды ${charges(m)}, перезарядка ${m.recharge.length}</div>
+      ${i === 1 ? grimoireList(m) : ''}
       <div class="statuses">${statusChips(m)}</div>
       ${badge}`;
   }
 
+  const charges = (m) => m.grimoire.reduce((a, g) => a + g.charges, 0);
+  // Гримуар ИИ — виден, только если включена опция «открыт»
+  function grimoireList(m) {
+    if (!setup.openGrimoire) return '<div class="grim small-muted">Гримуар ИИ скрыт</div>';
+    return `<div class="grim">${m.grimoire.map((g) => `<div class="${g.charges ? '' : 'spent'}" title="${esc(cardRules(CARD_BY_ID[g.cardId]))}">${esc(CARD_BY_ID[g.cardId].name)} <b>${g.charges}/${g.max}</b></div>`).join('')}</div>`;
+  }
   function lineHTML(i) {
     const m = ui.state.players[i];
     let h = `<div class="lname">Линия созданий</div>`;
@@ -658,23 +674,27 @@
     const vi = viewer();
     const can = canPlan();
     {
+      // Гримуар: по карточке на вид плетения с зарядами (пустые — с отсчётом перезарядки), затем связующие
       const p = s.players[vi];
-      p.hand.forEach((id, i) => {
-        const card = CARD_BY_ID[id];
-        const box = el('div', 'hcard');
-        if (ui.sel === i && can) box.classList.add('sel');
-        if (!E.canAfford(p, card.cost) || !can) box.classList.add('dim');
-        const rot = ui.sel === i ? ui.rot : defaultRotation(card, vi);
-        box.innerHTML = `<span class="cost">${card.cost}✦</span>${tileSVG(E.rotateMask(card.conns, rot), card.comps, vi, false)}<div class="cname">${card.name}</div><div class="small-muted">${cardDesc(card)}</div>`;
-        box.title = `${card.name}. ${cardRules(card)} Базовая стоимость ${card.cost} (+ доплата за дальность).`;
+      ui.slots = handSlots(p);
+      ui.slots.forEach((slot) => {
+        const card = CARD_BY_ID[slot.cardId];
+        const i = p.hand.indexOf(slot.cardId);
+        const box = el('div', 'hcard' + (slot.link ? ' link' : ''));
+        if (i >= 0 && ui.sel === i && can) box.classList.add('sel');
+        if (i < 0 || !E.canAfford(p, card.cost) || !can) box.classList.add('dim');
+        const rot = i >= 0 && ui.sel === i ? ui.rot : defaultRotation(card, vi);
+        const badge = slot.link ? '∞' : slot.charges ? `×${slot.charges}` : (slot.back ? `↻${slot.back}` : '×0');
+        box.innerHTML = `<span class="cost">${card.cost}✦</span><span class="charges${slot.charges || slot.link ? '' : ' none'}">${badge}</span>${tileSVG(E.rotateMask(card.conns, rot), card.comps, vi, false)}<div class="cname">${card.name}</div><div class="small-muted">${cardDesc(card)}</div>`;
+        box.title = `${card.name}. ${cardRules(card)} Базовая стоимость ${card.cost} (+ доплата за дальность). ` +
+          (slot.link ? 'Связующее: есть всегда.' : `Заряды: ${slot.charges} из ${slot.max}${slot.back ? `; ближайший вернётся через ${slot.back} ход.` : '.'}`);
         box.onclick = () => {
-          if (!can) return;
+          if (!can || i < 0) return;
           if (ui.sel === i) rotate();
           else { ui.sel = i; ui.targeting = false; ui.rot = defaultRotation(card, vi); ui.touchPending = null; renderHand(); renderHover(); }
         };
         h.appendChild(box);
       });
-      if (!p.hand.length) h.appendChild(el('div', 'small-muted', can ? 'Рука пуста — завершите ход. Новые плетения придут в начале следующего хода.' : ''));
     }
     const plan = ui.planner != null ? s.plans[ui.planner] : null;
     $('#btn-rotate').disabled = !can || ui.sel == null;
@@ -694,6 +714,17 @@
       btn.disabled = !(can && E.canUseAbility(s, ui.planner));
       btn.classList.toggle('on', !!ui.targeting || !!planned);
     }
+  }
+
+  // Карточки руки: виды гримуара (заряды, перезарядка) и связующие
+  function handSlots(p) {
+    const s = ui.state;
+    const out = p.grimoire.map((g) => {
+      const soon = p.recharge.filter((x) => x.cardId === g.cardId).map((x) => Math.max(1, x.round - s.round));
+      return { cardId: g.cardId, charges: g.charges, max: g.max, back: soon.length ? Math.min(...soon) : 0 };
+    });
+    for (const id of D.LINK_IDS) out.push({ cardId: id, link: true });
+    return out;
   }
 
   // Поворот по умолчанию — горизонтально, по линии «свой край → противник»:
@@ -833,7 +864,9 @@
       <h2>Правила</h2>
       <p>Вы слева, ИИ справа. Поле ${RULES.height}×${RULES.width} (по вертикали × по горизонтали). Плетения, соединённые совпадающими связями, образуют <b>узор</b>. Когда у узора не остаётся связей в пустые клетки, он срабатывает. Край поля и выгоревшие плетения закрывают связи.</p>
       <h3>Одновременный ход</h3>
-      <p>Оба мага планируют ход <b>одновременно и втайне</b>: можно выложить хоть всю руку и применить способность класса. Плата списывается сразу; запланированное видно только вам (пунктир), «Отменить» возвращает последнее. Когда оба нажали «Завершить ход», всё срабатывает разом: сначала способности, затем плетения обоих появляются на поле, затем срабатывают замкнутые узоры. Узор «замкнул» тот, чьих новых плетений в нём больше (при равенстве — у кого инициатива; она переходит каждый ход). Если оба выложили плетение в одну клетку — <b>оба сгорают</b>. В начале следующего хода рука добирается до ${RULES.handSize}; невыложенные плетения остаются в руке.</p>
+      <p>Оба мага планируют ход <b>одновременно и втайне</b>: можно выложить сколько угодно плетений из гримуара и применить способность школы. Плата списывается сразу; запланированное видно только вам (пунктир), «Отменить» возвращает последнее. Когда оба нажали «Завершить ход», всё срабатывает разом: сначала способности, затем плетения обоих появляются на поле, затем срабатывают замкнутые узоры. Узор «замкнул» тот, чьих новых плетений в нём больше (при равенстве — у кого инициатива; она переходит каждый ход). Если оба выложили плетение в одну клетку — <b>оба сгорают</b>.</p>
+      <h3>Гримуар</h3>
+      <p>Колоды и случайного добора нет: маг заранее сплетает <b>гримуар</b> из ${RULES.threadBudget} нитей силы — до ${RULES.grimoireTypes} видов плетений своей школы и нейтральных, у каждого 1–${RULES.maxCharges} <b>заряда</b>; заряд стоит столько нитей, сколько базовая мана плетения. Весь гримуар доступен каждый ход. Выкладка тратит заряд; когда плетение выгорит, заряд вернётся через ${RULES.rechargeRounds} хода (↻ на карточке). <b>Связующие</b> (${D.LINK_IDS.map((id) => CARD_BY_ID[id].name).join(', ')}) есть всегда и без зарядов. Гримуар ИИ можно сделать открытым или скрытым (в меню); скрытый ИИ тоже не знает ваш.</p>
       <h3>Линия созданий</h3>
       <p>Между магом и полем — линия созданий (до ${RULES.maxCreatures}). Все заклинания, направленные в мага, сначала ловит <b>первое</b> создание: кто призван первым, тот и ловит. Создание с <b>самопожертвованием</b> (Ледяной страж, Медведь, Барьер) встаёт в начало линии. <b>Барьер</b> — неживое создание: статусов не принимает, очаровать его нельзя. Урон сверх здоровья создания проходит в мага, только если мощь луча не меньше ${RULES.overflowPower} (огненный шторм пробьёт, огненная стрела — нет). Нет созданий — весь удар в мага.</p>
       <h3>Пространство — куда летит</h3>
@@ -857,18 +890,20 @@
       <h3>Кровь</h3>
       <p><b>🩸 Кровь</b> (Демонолог): каждое такое плетение даёт узору +${RULES.pactPower} к мощи, но замкнувший платит ${RULES.pactCost} здоровья.</p>
       <h3>Мана и дальность</h3>
-      <p>Ближние 3 колонки от себя — без доплаты, дальше каждая колонка дороже на 1: +${zc[3]}, +${zc[4]} … до +${zc[zc.length - 1]} у края противника. Старт — ${RULES.startMana} маны, каждый ход +${RULES.manaPerTurn} (не выше ${RULES.maxMana}). Не хватает маны — недостающее платится здоровьем 1:1, но не ниже 1. Сбрасывать плетения нельзя.</p>
-      <h3>Броня и пепел</h3>
-      <p><b>Броня</b>: каждый удар слабее на ${RULES.armorPerHit}, горение не действует. Лёд, Время и удар мощью ${RULES.armorBreakPower}+ раскалывают её. <b>Пепел</b>: выгоревшие плетения уходят в пепел владельца; Прозрение замешивает его обратно в колоду.</p>
+      <p>Ближние 3 колонки от себя — без доплаты, дальше каждая колонка дороже на 1: +${zc[3]}, +${zc[4]} … до +${zc[zc.length - 1]} у края противника. Старт — ${RULES.startMana} маны, каждый ход +${RULES.manaPerTurn} (не выше ${RULES.maxMana}). Не хватает маны — недостающее платится здоровьем 1:1, но не ниже 1.</p>
+      <h3>Броня и заряды</h3>
+      <p><b>Броня</b>: каждый удар слабее на ${RULES.armorPerHit}, горение не действует. Лёд, Время и удар мощью ${RULES.armorBreakPower}+ раскалывают её. <b>Прозрение</b> досрочно возвращает израсходованные заряды, <b>Прорицание</b> — заряд выбранного плетения сразу, <b>Искушение</b> отнимает у противника заряд.</p>
       <h3>Школы магии</h3>
-      <p>В колоду можно брать плетения своей школы и нейтральные. У каждой школы есть готовые колоды агро, баланса и контроля; школа предрасположена к одной из стратегий. Способность школы — раз за ход, за ману (Жертва — за здоровье).</p>
+      <p>В гримуар можно брать плетения своей школы и нейтральные. У каждой школы есть готовые гримуары агро, баланса и контроля; школа предрасположена к одной из стратегий. Способность школы — раз за ход, за ману (Жертва — за здоровье).</p>
       <table>${CLASS_IDS.map((c) => `<tr><td>${classTitle(c)}</td><td>${CLASSES[c].desc}. «${CLASSES[c].ability.name}» (${abilityCost(CLASSES[c].ability)}): ${CLASSES[c].ability.desc}</td></tr>`).join('')}</table>
       <h3>Создания</h3>
       <table>${Object.values(E.CREATURES).map((c) => `<tr><td>${c.glyph} ${c.name}</td><td>${c.ability}</td></tr>`).join('')}</table>
+      <h3>Истощение</h3>
+      <p>После ${RULES.fatigueStart}-го хода оба мага в начале каждого хода теряют 1, затем 2, 3… здоровья — затяжная дуэль обязательно кончится.</p>
       <h3>Конец</h3>
       <p>Победа — здоровье противника 0 или ледяная статуя. Ничья — оба пали в один ход, поле заполнено, три хода подряд без новых плетений, или обоим нечем плести.</p>
       <h3>Управление</h3>
-      <p>Клик по плетению в руке — выбрать, повторный клик / R / правый клик — повернуть. Фокус сразу смотрит на противника. 1–8 — выбор карты, Backspace — отменить последнее, Enter — завершить ход, Esc — снять выбор. Наведите на плетение, чтобы увидеть узор, траекторию и итог. На тач-экране: касание — предпросмотр, второе касание — запланировать.</p>
+      <p>Клик по плетению в руке — выбрать, повторный клик / R / правый клик — повернуть. Фокус сразу смотрит на противника. 1–9 — выбор плетения, Backspace — отменить последнее, Enter — завершить ход, Esc — снять выбор. Наведите на плетение, чтобы увидеть узор, траекторию и итог. На тач-экране: касание — предпросмотр, второе касание — запланировать.</p>
     </div>`, [['Понятно', 'primary', null]]);
   }
 
@@ -895,10 +930,12 @@
       else if (e.key === 'Escape') { ui.sel = null; ui.targeting = false; renderHand(); renderHover(); }
       else if (e.key === 'Backspace') { e.preventDefault(); undo(); }
       else if (e.key === 'Enter') { e.preventDefault(); endTurn(); }
-      else if (/^[1-8]$/.test(e.key) && canPlan()) {
+      else if (/^[1-9]$/.test(e.key) && canPlan()) {
         const i = +e.key - 1;
         const hand = ui.state.players[ui.planner].hand;
-        if (i < hand.length) { ui.sel = i; ui.targeting = false; ui.rot = defaultRotation(CARD_BY_ID[hand[i]], ui.planner); renderHand(); renderHover(); }
+        const slot = (ui.slots || []).filter((x) => x.link || x.charges)[i];
+        const hi = slot ? hand.indexOf(slot.cardId) : -1;
+        if (hi >= 0) { ui.sel = hi; ui.targeting = false; ui.rot = defaultRotation(CARD_BY_ID[hand[hi]], ui.planner); renderHand(); renderHover(); }
       }
     });
   }

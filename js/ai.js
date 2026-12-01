@@ -45,7 +45,7 @@
   function chargeValue(m) {
     let n = 0;
     for (const g of m.grimoire) n += g.charges;
-    return W.cards * 2.5 * (n + 0.5 * m.recharge.length);
+    return W.cards * (n + 0.5 * m.recharge.length); // заряды возвращаются — потратить заряд почти ничего не стоит
   }
   // Ценность создания сверх его здоровья: сколько оно делает каждый ход
   const CREATURE_BONUS = { salamander: 3, sparkler: 3, imp: 3, golem: 3, frostfiend: 4, hellhound: 4, future: 5, treant: 4, lakespirit: 2.5, undine: 2.5, iceguard: 2, bear: 1.5, familiar: 1, echo: 1, barrier: 0.5 };
@@ -346,7 +346,7 @@
     const noise = opts.noise != null ? opts.noise : 0.05;
     const width = opts.width || 5;
     const budget = opts.budgetMs || 900;
-    const maxTiles = opts.maxTiles || RULES.maxHand;
+    const maxTiles = opts.maxTiles || 8;
     const plan0 = state.plans[me];
     if (plan0.ready || plan0.skip) return null;
     // Прорицание: выбрать плетение из отложенных (самое дорогое — обычно самое сильное)
@@ -374,22 +374,42 @@
       const children = [];
       for (const node of beam) {
         if (Date.now() - t0 > budget) break;
+        // Быстрая оценка без копирования партии: поле с планом + новое плетение, плата — отдельным штрафом
         const cells = candidateCells(node.s, me);
+        const board = ENG.viewBoard(node.s, me);
+        const meP = node.s.players[me];
+        const baseKey = planKey(node.s, me);
         for (const mv of ENG.planMoves(node.s, me)) {
           if (!cells.has(mv.x + ',' + mv.y)) continue;
-          const s = ENG.clone(node.s);
-          const pen = node.pen + movePenalty(s, me, mv);
-          if (!ENG.planPlace(s, me, mv.handIndex, mv.x, mv.y, mv.rot)) continue;
-          const key = planKey(s, me);
-          if (seen.has(key)) continue;
-          seen.add(key);
-          const q = quickScore(s, me) - pen + (Math.random() - 0.5) * noise;
-          children.push({ s, q, pen, parent: node });
+          const cid = meP.hand[mv.handIndex];
+          const card = CARD_BY_ID[cid];
+          const conns = ENG.rotateMask(card.conns, mv.rot);
+          const key = baseKey + '|' + `${mv.x},${mv.y},${cid},${conns}`;
+          const sk = key.split('|').filter(Boolean).sort().join('|');
+          if (seen.has(sk)) continue;
+          seen.add(sk);
+          const cost = ENG.placeCost(node.s, me, cid, mv.x);
+          const split = ENG.paySplit(meP, cost.total);
+          const b2 = board.slice();
+          b2[ENG.idx(node.s, mv.x, mv.y)] = { id: -1, cardId: cid, owner: me, x: mv.x, y: mv.y, conns, rot: mv.rot, burnt: false, planned: true };
+          // штраф дальности копится в плане; плату этого плетения (мана, здоровье, заряд) вычитаем приблизительно —
+          // в состоянии узла она ещё не списана
+          const pen = node.pen + movePenalty(node.s, me, mv);
+          const pay = W.mana * split.mana + split.hp + (DATA.isLink(cid) ? 0 : W.cards);
+          const q = evaluate(Object.assign({}, node.s, { board: b2 }), me) - pen - pay + (Math.random() - 0.5) * noise;
+          children.push({ mv, q, pen, parent: node });
         }
       }
       if (!children.length) break;
       children.sort((a, b) => b.q - a.q);
-      beam = children.slice(0, width);
+      // лучшие продолжения превращаем в настоящие планы (копия партии + выкладка)
+      beam = [];
+      for (const c of children) {
+        if (beam.length >= width) break;
+        const s = ENG.clone(c.parent.s);
+        if (!ENG.planPlace(s, me, c.mv.handIndex, c.mv.x, c.mv.y, c.mv.rot)) continue;
+        beam.push({ s, q: c.q, pen: c.pen, parent: c.parent });
+      }
       visited.push(...beam);
     }
 
