@@ -135,6 +135,10 @@ button:active { transform: translateY(1px); }
 .cell.path.benef .beam { color: var(--good); background: rgba(91, 209, 139, .14); }
 .cell.path.neutral .beam { color: var(--muted); background: rgba(255, 255, 255, .05); }
 .cell.path.destroy { box-shadow: inset 0 0 0 2px #ff6b3d; }
+.cell.path.revive { box-shadow: inset 0 0 0 2px #7fe3d4; }
+.cell.foreseen { outline: 2px dashed #b9a8ff; outline-offset: -3px; }
+.cell.foreseen .tile-svg { opacity: .55; }
+.pcfg .class-hint { margin-top: 6px; line-height: 1.35; }
 @keyframes flash { 0% { background: #fff6; box-shadow: 0 0 18px var(--gold); } 100% { box-shadow: none; } }
 
 .mage-col { display: flex; flex-direction: column; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; transition: box-shadow .2s; min-width: 0; }

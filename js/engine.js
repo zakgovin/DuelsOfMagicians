@@ -1,11 +1,11 @@
-// Duels of Magicians — игровой движок v0.8 (чистая логика, без DOM).
+// Duels of Magicians — игровой движок v1.0 (чистая логика, без DOM).
 // Игрок 0 — слева, игрок 1 — справа. Ходы одновременные: оба планируют выкладку,
 // всё срабатывает в конце общего хода.
 (function (root) {
   'use strict';
 
   const DATA = (typeof module !== 'undefined' && module.exports) ? require('./cards.js') : root.DOM_DATA;
-  const { RULES, COMPONENTS, CARD_BY_ID, ELEMENTS, CLASSES } = DATA;
+  const { RULES, COMPONENTS, CARD_BY_ID, CLASSES, elementInfo } = DATA;
 
   const DIRS = [
     { bit: 1, dx: 0, dy: -1, opp: 4, arrow: '↑' },
@@ -15,21 +15,35 @@
   ];
   const DIR_BY_BIT = Object.fromEntries(DIRS.map((d) => [d.bit, d]));
 
-  const NEGATIVE = ['wet', 'burn', 'chill', 'stun', 'mire', 'blind'];
+  const NEGATIVE = ['wet', 'burn', 'chill', 'stun', 'mire', 'blind', 'snare'];
 
   // Создания. sacrifice — «самопожертвование»: встаёт в начало линии и ловит удары первым.
+  // beast — зверь (стая волков), demon — демон, construct — неживое (без статусов, не очаровать).
   const CREATURES = {
-    none:  { name: 'Фамильяр', glyph: '🦉', bonusHp: 0, ability: 'только защищает' },
-    fire:  { name: 'Саламандра', glyph: '🦎', bonusHp: 0, ability: '1 урона противнику в начале хода' },
-    water: { name: 'Ундина', glyph: '🧜', bonusHp: 0, ability: '+1 здоровья хозяину в начале хода' },
-    ice:   { name: 'Ледяной страж', glyph: '🧊', bonusHp: 3, sacrifice: true, ability: 'самопожертвование: встаёт первым в линию; +3 здоровья; в начале хода — Озноб противнику без холода' },
-    storm: { name: 'Искровик', glyph: '✨', bonusHp: 0, ability: '1 урона противнику (2 — мокрому) в начале хода' },
-    earth: { name: 'Голем', glyph: '🗿', bonusHp: 4, ability: 'пока жив — хозяин в броне (−4 с каждого удара, шипы); в начале хода +1 к щиту и 1 урона противнику; стоя первым, рассыпается от Льда, Времени и удара мощью 8+' },
+    familiar:   { name: 'Фамильяр', glyph: '🦉', bonusHp: 0, ability: 'только защищает' },
+    salamander: { name: 'Саламандра', glyph: '🦎', bonusHp: 0, ability: '1 урона противнику в начале хода' },
+    undine:     { name: 'Ундина', glyph: '🧜', bonusHp: 0, ability: 'в начале хода мочит противника (молния по нему — вдвое, лёд — сразу заморозка)' },
+    iceguard:   { name: 'Ледяной страж', glyph: '🧊', bonusHp: 3, sacrifice: true, ability: 'самопожертвование: встаёт первым; +3 здоровья; в начале хода — Озноб противнику без холода' },
+    sparkler:   { name: 'Искровик', glyph: '✨', bonusHp: 0, ability: '1 урона противнику (2 — мокрому) в начале хода' },
+    golem:      { name: 'Голем', glyph: '🗿', bonusHp: 4, ability: 'пока жив — хозяин в броне (−4 с каждого удара, шипы); в начале хода +1 к щиту и 1 урона противнику; стоя первым, рассыпается от Льда, Времени и удара мощью 8+' },
+    wolf:       { name: 'Волк', glyph: '🐺', bonusHp: 0, beast: true, ability: 'стая: в начале хода 1 урона противнику +1 за каждого другого зверя в линии' },
+    bear:       { name: 'Медведь', glyph: '🐻', bonusHp: 5, beast: true, sacrifice: true, ability: 'зверь; самопожертвование: встаёт первым; +5 здоровья' },
+    treant:     { name: 'Древень', glyph: '🌳', bonusHp: 3, ability: '+3 здоровья; в начале хода лечит хозяина на 2' },
+    lakespirit: { name: 'Дух озера', glyph: '🌊', bonusHp: 0, ability: 'в начале хода снимает с хозяина один вредный статус и даёт +1 маны' },
+    imp:        { name: 'Бес', glyph: '😈', bonusHp: 0, demon: true, ability: 'демон: 1 урона противнику в начале хода' },
+    hellhound:  { name: 'Адская гончая', glyph: '👹', bonusHp: 2, demon: true, ability: 'демон: 2 урона противнику в начале хода, но хозяин платит 1 здоровья' },
+    frostfiend: { name: 'Демон стужи', glyph: '👿', bonusHp: 2, demon: true, ability: 'демон: в начале хода 1 урона противнику и Озноб' },
+    echo:       { name: 'Эхо', glyph: '👤', bonusHp: 0, ability: 'тень прошлого: только защищает (если в партии никто не погибал)' },
+    future:     { name: 'Страж грядущего', glyph: '🔮', bonusHp: 6, ability: 'приходит из будущего (призыв с Отсрочкой): +6 здоровья, 2 урона противнику в начале хода' },
+    barrier:    { name: 'Барьер', glyph: '▦', bonusHp: 0, construct: true, sacrifice: true, ability: 'неживое: встаёт первым, не принимает статусов, не очаровывается, ничего не делает' },
   };
+  // Создание по стихии узора, если плетение Призыва не называет своё
+  const CREATURE_BY_ESSENCE = { none: 'familiar', fire: 'salamander', water: 'undine', ice: 'iceguard', storm: 'sparkler', earth: 'golem', life: 'wolf' };
 
   const STATUS_NAMES = {
     wet: 'Мокрый', burn: 'Горение', chill: 'Озноб', frozen: 'Заморожен', stun: 'Оглушён',
     mire: 'Вязкость', blind: 'Ослеплён', statue: 'Ледяная статуя', armor: 'Броня',
+    mirror: 'Зеркало', snare: 'Захват', regen: 'Рост', foresight: 'Предвидение',
   };
 
   // ---------- RNG ----------
@@ -225,14 +239,24 @@
     return [];
   }
 
-  // Траектория луча: клетки от плетения до края и кто окажется на выходе (левый край — игрок 0, правый — 1)
+  const isBend = (t) => t && !t.burnt && CARD_BY_ID[t.cardId].comps.includes('bend');
+  // Траектория луча: клетки от плетения до края и кто окажется на выходе (левый край — игрок 0, правый — 1).
+  // Излом на пути поворачивает луч по своей стрелке; луч, попавший в петлю, рассеивается.
   function tracePath(state, x, y, dir) {
-    const cells = [];
-    let cx = x + dir.dx, cy = y + dir.dy;
-    while (inside(state, cx, cy)) { cells.push([cx, cy]); cx += dir.dx; cy += dir.dy; }
+    const cells = [], arrows = [], seen = new Set();
+    let d = dir, cx = x + d.dx, cy = y + d.dy, steps = 0, looped = false;
+    while (inside(state, cx, cy)) {
+      const key = `${cx},${cy},${d.dx},${d.dy}`;
+      if (seen.has(key) || ++steps > RULES.bendSteps) { looped = true; break; }
+      seen.add(key);
+      const t = state.board[idx(state, cx, cy)];
+      if (isBend(t)) { const fd = focusDir(t.conns); if (fd) d = vec(fd.dx, fd.dy); }
+      cells.push([cx, cy]); arrows.push(d.arrow);
+      cx += d.dx; cy += d.dy;
+    }
     let target = null;
-    if (cx < 0) target = 0; else if (cx >= state.w) target = 1;
-    return { cells, target, exit: target == null ? 'side' : 'mage' };
+    if (!looped) { if (cx < 0) target = 0; else if (cx >= state.w) target = 1; }
+    return { cells, arrows, target, exit: target == null ? (looped ? 'loop' : 'side') : 'mage' };
   }
 
   // ---------- Разбор узора ----------
@@ -242,22 +266,30 @@
     if (closer == null) closer = state.current;
     const actions = {}, essences = {}, times = {};
     const sources = [];
+    let blood = 0, creature = null;
     for (const t of group) {
-      for (const cid of CARD_BY_ID[t.cardId].comps) {
+      const card = CARD_BY_ID[t.cardId];
+      if (card.creature && !creature) creature = card.creature;
+      for (const cid of card.comps) {
         const k = COMPONENTS[cid].kind;
         if (k === 'action') actions[cid] = (actions[cid] || 0) + 1;
         else if (k === 'essence') essences[cid] = (essences[cid] || 0) + 1;
         else if (k === 'time') times[cid] = (times[cid] || 0) + 1;
+        else if (k === 'blood') blood++;
         else if (k === 'space') for (const dir of spaceBeams(cid, t, closer)) sources.push({ x: t.x, y: t.y, dir, comp: cid });
       }
     }
     const S = group.length;
-    const P = RULES.power(S);
+    // Кровь: +мощь, но замкнувший платит здоровьем
+    const P = Math.min(RULES.maxPower, RULES.power(S) + RULES.pactPower * blood);
+    // У Демонолога огонь и лёд не гасят друг друга, а сплавляются в Пламя бездны
+    const demon = closer != null && state.players[closer] && state.players[closer].cls === 'demon';
     const actionIds = Object.keys(actions);
     // Противоположные стихии гасят друг друга попарно (по числу плетений)
     const rawEssences = Object.assign({}, essences);
     const neutralized = [];
     for (const [a, b] of RULES.opposites) {
+      if (demon && a === 'fire' && b === 'ice') continue;
       const n = Math.min(essences[a] || 0, essences[b] || 0);
       if (!n) continue;
       neutralized.push({ a, b, n });
@@ -268,7 +300,7 @@
     const essIds = Object.keys(essences).sort();
     const timeIds = Object.keys(times);
     const spaceIds = [...new Set(sources.map((b) => b.comp))];
-    const r = { S, P, actions, essences, rawEssences, neutralized, times, actionIds, essIds, timeIds, spaceIds, cells: group.map((t) => [t.x, t.y]), closer };
+    const r = { S, P, actions, essences, rawEssences, neutralized, times, actionIds, essIds, timeIds, spaceIds, blood, cells: group.map((t) => [t.x, t.y]), closer };
 
     // Конфликт действий: 'explode' — любой конфликт взрывается; 'majority' — побеждает действие,
     // которого больше, взрыв только при равенстве (экспериментальная опция)
@@ -288,9 +320,14 @@
       r.kind = 'spell';
     }
     r.action = mainAction;
-    r.element = essIds.length ? essIds.join('+') : 'pure';
+    // Чистая сила: стихии в узоре не действуют
+    r.element = essIds.length && mainAction !== 'force' ? essIds.join('+') : 'pure';
     r.delay = !!times.delay;
     r.past = !!times.past;
+    r.revive = !!times.revive;
+    if (mainAction === 'summon') {
+      r.creature = r.delay ? 'future' : r.past ? 'echo' : creature || CREATURE_BY_ESSENCE[dominantEssence(r)] || 'familiar';
+    }
     r.effP = r.delay ? Math.ceil(P * RULES.delayPowerMul) : P;
     r.beamPower = Math.max(1, Math.floor(r.effP / Math.max(1, sources.length)));
     r.beams = sources.map((f) => Object.assign({ from: [f.x, f.y], dir: f.dir, comp: f.comp }, tracePath(state, f.x, f.y, f.dir)));
@@ -306,13 +343,20 @@
   }
 
   function baseSpellName(r) {
-    const el = ELEMENTS[r.element].name;
+    const el = elementInfo(r.element).name;
     const pure = r.element === 'pure';
     switch (r.action) {
       case 'strike': return pure ? 'Удар' : `Удар: ${el}`;
       case 'ward': return r.essences.earth ? 'Каменная кожа' : pure ? 'Щит' : `Щит: ${el}`;
       case 'heal': return pure ? 'Исцеление' : `Исцеление: ${el}`;
-      case 'summon': return 'Призыв: ' + CREATURES[dominantEssence(r)].name;
+      case 'summon': return 'Призыв: ' + CREATURES[r.creature].name;
+      case 'construct': return 'Барьер';
+      case 'force': return 'Удар силы';
+      case 'age': return 'Старение';
+      case 'charm': return 'Очарование';
+      case 'reflect': return 'Зеркало';
+      case 'divine': return 'Прорицание';
+      case 'foresee': return 'Предвидение';
       case 'insight': return pure ? 'Прозрение' : `Прозрение: ${el}`;
       case 'channel': return pure ? 'Подпитка' : `Подпитка: ${el}`;
       default: return `Чары: ${el}`;
@@ -329,7 +373,9 @@
   const opp = (i) => 1 - i;
   const bearerOf = (m) => m.creatures[0] || m;
   const who = (m, b) => (b === m ? m.name : `${b.name} (${m.name})`);
-  const hasGolem = (m) => m.creatures.some((c) => c.kind === 'earth');
+  const hasGolem = (m) => m.creatures.some((c) => c.kind === 'golem');
+  // Создание погибло — запоминаем (для Эха прошлого)
+  function fall(m, c) { if (!CREATURES[c.kind].construct) (m.fallen || (m.fallen = [])).push(c.kind); }
 
   function addStatus(b, key, dur) { b.statuses[key] = Math.max(b.statuses[key] || 0, dur); }
 
@@ -341,7 +387,7 @@
     if (amount <= 0) return;
     let left = amount;
     // Броня срезает каждый удар на фиксированную величину — сильна против частых мелких ударов
-    if ((m.statuses.armor || hasGolem(m)) && !opts.pierce) {
+    if ((m.statuses.armor || hasGolem(m)) && !opts.pierce && !opts.noArmor) {
       const cut = Math.min(left, RULES.armorPerHit);
       left -= cut;
       out.push(`броня −${cut}`);
@@ -357,7 +403,7 @@
       const c = m.creatures[0];
       const d = Math.min(c.hp, left);
       c.hp -= d; left -= d;
-      if (c.hp <= 0) { out.push(`${c.name} погибает, приняв ${d}`); m.creatures.shift(); }
+      if (c.hp <= 0) { out.push(`${c.name} погибает, приняв ${d}`); fall(m, c); m.creatures.shift(); }
       else out.push(`${c.name} принимает ${d}`);
       if (left > 0 && (opts.power || 0) < RULES.overflowPower) { out.push(`остаток ${left} гаснет на создании`); return; }
       if (left > 0) out.push('удар пробивает создание');
@@ -373,7 +419,7 @@
   function makeStatue(state, mi, b, out) {
     const m = state.players[mi];
     if (b === m) { m.statuses = { statue: 1 }; m.neutralized = true; out.push('обращён в ледяную статую!'); }
-    else { out.push(`${b.name} обращается в лёд и рассыпается`); m.creatures = m.creatures.filter((c) => c !== b); }
+    else { out.push(`${b.name} обращается в лёд и рассыпается`); fall(m, b); m.creatures = m.creatures.filter((c) => c !== b); }
   }
 
   // Лестница холода. strong — сразу заморозить (Оковы).
@@ -396,13 +442,16 @@
     const m = state.players[mi];
     // Голем впереди рассыпается от Льда, Времени и мощного удара — слабость баланса перед контролем
     const front = m.creatures[0];
-    if (front && front.kind === 'earth' && (r.essIds.includes('ice') || r.timeIds.length || p >= RULES.armorBreakPower)) {
+    if (front && front.kind === 'golem' && (r.essIds.includes('ice') || r.timeIds.length || p >= RULES.armorBreakPower)) {
       out.push(`${front.name} рассыпается`);
+      fall(m, front);
       m.creatures.shift();
     }
     const b = bearerOf(m);
     const s = b.statuses;
-    const riders = r.S >= RULES.minStatusSize;
+    // Неживое создание (Барьер) статусов не принимает
+    const riders = r.S >= RULES.minStatusSize && !(b !== m && CREATURES[b.kind].construct);
+    const lifeHeal = (n) => { const c = state.players[r.closer]; if (c && !c.neutralized) { const before = c.hp; c.hp = Math.min(RULES.maxHp, c.hp + n); if (c.hp > before) out.push(`${c.name} +${c.hp - before} здоровья (жизнь)`); } };
     let dmg = Math.ceil(p * RULES.strikeMul), pierce = false, breakShield = false;
     const tag = (t) => out.push(b === m ? t : `${b.name}: ${t}`);
     // Лёд и мощные удары раскалывают броню — ответ контроля на оборону баланса
@@ -464,13 +513,36 @@
         if (riders) { applyCold(state, mi, b, true, out, p); if (!m.neutralized) { addStatus(m, 'mire', RULES.mireDuration); out.push('вязкость'); } }
         break;
       case 'fire+storm+water': dmg += 3; break;                                           // Паровой взрыв (+ гасит всё на пути)
+      // ---- Жизнь (Друид) ----
+      case 'life': dmg += 1; if (dmgOn) lifeHeal(2); break;
+      case 'earth+life':
+        dmg += 2; if (riders) { addStatus(m, 'mire', RULES.mireDuration); out.push('вязкость (корни)'); }
+        if (dmgOn) lifeHeal(2);
+        break;
+      case 'life+water':
+        dmg += 1; if (riders) { addStatus(b, 'wet', RULES.wetDuration); tag('мокрый'); }
+        if (dmgOn) lifeHeal(3);
+        break;
+      case 'earth+life+water':                                                            // Чаща
+        dmg += 2;
+        if (riders) { addStatus(m, 'mire', RULES.mireDuration); addStatus(b, 'wet', RULES.wetDuration); out.push('вязкость и мокрый'); }
+        if (dmgOn) lifeHeal(2);
+        break;
+      // ---- Пламя бездны (Демонолог) ----
+      case 'fire+ice':
+        dmg += 3;
+        if (riders) { addStatus(b, 'burn', RULES.burnDuration); addStatus(b, 'chill', RULES.chillDuration); tag('горение и озноб'); }
+        break;
+      default:
+        // сплав, которого нет в таблице: +1 урона за каждую стихию
+        if (r.element !== 'pure') dmg += r.essIds.length;
       case 'ice+storm+water':                                                             // Ледяной шторм
         dmg += 2; if (riders) applyCold(state, mi, b, true, out, p);
         break;
     }
     if (m.neutralized) return;
     if (breakShield && m.shield) { m.shield = 0; out.push('щит расколот'); }
-    if (dmgOn) dealDamage(state, mi, dmg, { pierce, attacker: r.closer, power: p }, out);
+    if (dmgOn) dealDamage(state, mi, dmg, { pierce, attacker: r.closer, power: p, noArmor: r.action === 'force' }, out);
     if (pierce && dmgOn) out.push('сквозь щит');
   }
 
@@ -483,6 +555,7 @@
     if (r.essIds.length) { addStatus(m, 'armor', RULES.armorDuration); out.push(`броня ${RULES.armorPerHit} на ${RULES.armorDuration} хода`); }
     // Водяной щит обволакивает мага: он мокрый — огонь по нему превращается в пар, но Лёд сразу замораживает
     if (r.essences.water) { addStatus(m, 'wet', RULES.armorDuration); if (m.statuses.burn) delete m.statuses.burn; out.push('мокрый: огонь гаснет'); }
+    if (r.essences.life) { addStatus(m, 'regen', RULES.regenDuration); out.push(`рост: +${RULES.regenAmount} здоровья ${RULES.regenDuration} хода`); }
   }
 
   function applyHeal(state, r, mi, p, out) {
@@ -493,6 +566,7 @@
     let cleared = 0;
     for (const b of [m, ...m.creatures]) for (const k of NEGATIVE) if (b.statuses[k]) { delete b.statuses[k]; cleared++; }
     out.push(`+${m.hp - before} здоровья` + (cleared ? ', статусы сняты' : ''));
+    if (r.essences.life) { addStatus(m, 'regen', RULES.regenDuration); out.push(`рост ${RULES.regenDuration} хода`); }
   }
 
   // Прозрение: пепел замешивается в колоду, цель добирает плетения (рука — не больше maxHand)
@@ -514,19 +588,97 @@
     out.push(`+${m.mana - before} маны`);
   }
 
-  // Призыв: создание встаёт в линию (в конец; с самопожертвованием — в начало)
-  function applySummon(state, r, mi, p, out) {
+  // Создание встаёт в линию (в конец; с самопожертвованием — в начало). Линия полна — уходит самое старое.
+  function addCreature(state, mi, kind, hp, out, label) {
     const m = state.players[mi];
-    const kind = dominantEssence(r);
     const def = CREATURES[kind];
-    const hp = p + 2 + def.bonusHp;
-    const c = { kind, name: def.name, glyph: def.glyph, hp, maxHp: hp, statuses: {} };
+    const c = { kind, name: label || def.name, glyph: def.glyph, hp, maxHp: hp, statuses: {} };
     if (m.creatures.length >= RULES.maxCreatures) {
-      const gone = m.creatures.shift();
+      const gone = def.sacrifice ? m.creatures.pop() : m.creatures.shift();
       out.push(`${gone.name} уходит из линии`);
     }
     if (def.sacrifice) m.creatures.unshift(c); else m.creatures.push(c);
-    out.push(`появляется ${def.name} (${hp} здоровья)${def.sacrifice ? ', встаёт первым' : ''}`);
+    out.push(`появляется ${c.name} (${hp} здоровья)${def.sacrifice ? ', встаёт первым' : ''}`);
+    return c;
+  }
+  function applySummon(state, r, mi, p, out) {
+    const m = state.players[mi];
+    let kind = r.creature, label = null;
+    // Эхо прошлого возвращает последнее погибшее в этой партии создание цели
+    if (kind === 'echo' && m.fallen && m.fallen.length) { kind = m.fallen[m.fallen.length - 1]; label = `Эхо: ${CREATURES[kind].name}`; }
+    addCreature(state, mi, kind, p + 2 + CREATURES[kind].bonusHp, out, label);
+  }
+  // Барьер: неживое создание, встаёт первым
+  function applyConstruct(state, r, mi, p, out) {
+    addCreature(state, mi, 'barrier', 2 * p + 2, out);
+  }
+  // Старение: в противника — урон мимо щита, брони и созданий; в себя — омоложение
+  function applyAge(state, r, mi, p, renew, out) {
+    const m = state.players[mi];
+    if (renew) {
+      const before = m.hp;
+      m.hp = Math.min(RULES.maxHp, m.hp + p + 2);
+      let cleared = 0;
+      for (const k of NEGATIVE) if (m.statuses[k]) { delete m.statuses[k]; cleared++; }
+      out.push(`омоложение: +${m.hp - before} здоровья${cleared ? ', статусы сняты' : ''}`);
+    } else {
+      m.hp -= p;
+      out.push(`старение: ${p} урона мимо щита и созданий`);
+    }
+  }
+  // Очарование: первое живое создание цели переходит к замкнувшему
+  function applyCharm(state, r, mi, p, out) {
+    const m = state.players[mi];
+    const to = r.closer;
+    const c = m.creatures.find((x) => !CREATURES[x.kind].construct);
+    if (c && to !== mi) {
+      if (p * RULES.charmRatio >= c.hp) {
+        m.creatures = m.creatures.filter((x) => x !== c);
+        c.statuses = {};
+        const o = state.players[to];
+        if (o.creatures.length >= RULES.maxCreatures) { const gone = o.creatures.shift(); out.push(`${gone.name} уходит из линии`); }
+        o.creatures.push(c);
+        out.push(`${c.name} очарован и переходит к ${o.name}`);
+      } else {
+        c.hp -= p;
+        out.push(`${c.name} сопротивляется очарованию, −${p} здоровья`);
+        if (c.hp <= 0) { out.push(`${c.name} погибает`); fall(m, c); m.creatures = m.creatures.filter((x) => x !== c); }
+      }
+      return;
+    }
+    const lost = Math.min(m.mana, p);
+    m.mana -= lost;
+    out.push(`искушение: −${lost} маны`);
+  }
+  // Зеркало на себя / Захват на противника
+  function applyReflect(state, r, mi, p, self, out) {
+    const m = state.players[mi];
+    if (self) { addStatus(m, 'mirror', RULES.mirrorDuration); out.push('Зеркало: следующее вредное заклинание уйдёт в противника'); }
+    else { addStatus(m, 'snare', RULES.snareDuration); out.push('Захват: его следующее полезное заклинание достанется противнику'); }
+  }
+  // Прорицание: верхние плетения колоды откладываются для выбора (одно — в руку, остальные — под низ)
+  function applyDivine(state, r, mi, p, out) {
+    const m = state.players[mi];
+    if (m.prophecy && m.prophecy.length) m.deck.unshift(...m.prophecy);
+    const n = Math.min(m.deck.length, RULES.prophecyBase + Math.floor(p / 3));
+    m.prophecy = [];
+    for (let i = 0; i < n; i++) m.prophecy.push(m.deck.pop());
+    out.push(n ? `прорицание: выбирает одно из ${n} плетений` : 'прорицать нечего');
+  }
+  function applyForesee(state, r, mi, p, out) {
+    addStatus(state.players[mi], 'foresight', RULES.foresightDuration);
+    out.push('в следующий ход увидит одно плетение из плана противника');
+  }
+  // Выбор по Прорицанию: index — какое из отложенных плетений взять в руку
+  function chooseProphecy(state, pi, index) {
+    const m = state.players[pi];
+    if (!m.prophecy || !m.prophecy.length) return false;
+    const i = Math.max(0, Math.min(m.prophecy.length - 1, index | 0));
+    const [pick] = m.prophecy.splice(i, 1);
+    if (m.hand.length < RULES.maxHand) m.hand.push(pick); else m.deck.unshift(pick);
+    m.deck.unshift(...m.prophecy);
+    m.prophecy = null;
+    return true;
   }
 
   // Погасить плетение: оно выгорает и остаётся на поле неактивным
@@ -545,13 +697,30 @@
   function applyPathEffects(state, r, beam, own) {
     const res = { burnt: 0, touched: [] };
     // Луч гасит не больше (мощь × доля) плетений, начиная с ближних к источнику; Паровой взрыв — все
-    let budget = r.element === 'fire+storm+water' ? Infinity : Math.floor(r.beamPower * RULES.extinguishShare);
+    let budget = pathBudget(r);
     for (const [x, y] of beam.cells) {
       if (budget <= 0) break;
       const t = cell(state, x, y);
-      if (t && !t.burnt && !own.has(t.id)) { extinguish(state, t); res.burnt++; budget--; res.touched.push([x, y]); }
+      if (!t || own.has(t.id)) continue;
+      if (r.revive) {
+        // Возврат: выгоревшее плетение оживает и становится плетением замкнувшего
+        if (!t.burnt) continue;
+        const ash = state.players[t.owner].ash;
+        const ai = ash.lastIndexOf(t.cardId);
+        if (ai >= 0) ash.splice(ai, 1);
+        t.burnt = false; t.ashed = false; t.owner = r.closer;
+        res.revived = (res.revived || 0) + 1; budget--; res.touched.push([x, y]);
+        continue;
+      }
+      if (!t.burnt && !isBend(t)) { extinguish(state, t); res.burnt++; budget--; res.touched.push([x, y]); }
     }
     return res;
+  }
+
+  // Сколько плетений луч гасит (или возвращает) на пути: половина мощи; чистая сила — вся мощь; Паровой взрыв — все
+  function pathBudget(r) {
+    if (r.element === 'fire+storm+water') return Infinity;
+    return r.action === 'force' ? r.beamPower : Math.floor(r.beamPower * RULES.extinguishShare);
   }
 
   function explode(state, group) {
@@ -588,6 +757,12 @@
     return state.players.map((m) => ({ hp: m.hp, shield: m.shield, statuses: JSON.parse(JSON.stringify(m.statuses)) }));
   }
 
+  // Вредное ли заклинание для того, в кого оно летит (для Зеркала и Захвата)
+  function isHarmful(r, self) {
+    if (r.action === 'age' || r.action === 'reflect') return !self;
+    return !r.action || r.action === 'strike' || r.action === 'force' || r.action === 'charm';
+  }
+
   // Применить узор. opts: { fireNow — игнорировать Отсрочку, forecast — без лога, depth — глубина цепной реакции }
   function cast(state, group, closer, opts) {
     opts = opts || {};
@@ -617,11 +792,12 @@
     } else if (r.kind === 'fizzle') {
       res.parts.push(r.reason);
     } else {
-      let burnt = 0;
+      let burnt = 0, revived = 0;
       for (const beam of r.beams) {
         const pe = applyPathEffects(state, r, beam, own);
         touched.push(...pe.touched);
         burnt += pe.burnt;
+        revived += pe.revived || 0;
       }
       // маг, в которого попало несколько лучей, получает эффект один раз с суммарной мощью
       for (const mi of [0, 1]) {
@@ -629,21 +805,43 @@
         if (!hits.length) continue;
         const out = [];
         const p = r.beamPower * hits.length;
+        // Режим действий «на себя / в противника» определяется до отражения
+        const self = mi === r.closer;
+        let tgt = mi;
         if (!state.players[mi].neutralized) {
-          if (r.past) applyRewind(state, mi, out);
-          if (r.action === 'strike') applyHit(state, r, mi, p, true, out);
-          else if (r.action === 'ward') applyWard(state, r, mi, p, out);
-          else if (r.action === 'heal') applyHeal(state, r, mi, p, out);
-          else if (r.action === 'summon') applySummon(state, r, mi, p, out);
-          else if (r.action === 'insight') applyInsight(state, r, mi, p, out);
-          else if (r.action === 'channel') applyChannel(state, r, mi, p, out);
-          else applyHit(state, r, mi, p, false, out);
+          const harmful = isHarmful(r, self);
+          const tm = state.players[mi];
+          if (harmful && tm.statuses.mirror) { delete tm.statuses.mirror; tgt = opp(mi); out.push(`Зеркало отражает заклинание в ${state.players[tgt].name}`); }
+          else if (!harmful && tm.statuses.snare) { delete tm.statuses.snare; tgt = opp(mi); out.push(`Захват: заклинание достаётся ${state.players[tgt].name}`); }
+        }
+        if (!state.players[tgt].neutralized) {
+          if (r.past) applyRewind(state, tgt, out);
+          if (r.action === 'strike' || r.action === 'force') applyHit(state, r, tgt, p, true, out);
+          else if (r.action === 'ward') applyWard(state, r, tgt, p, out);
+          else if (r.action === 'heal') applyHeal(state, r, tgt, p, out);
+          else if (r.action === 'summon') applySummon(state, r, tgt, p, out);
+          else if (r.action === 'construct') applyConstruct(state, r, tgt, p, out);
+          else if (r.action === 'insight') applyInsight(state, r, tgt, p, out);
+          else if (r.action === 'channel') applyChannel(state, r, tgt, p, out);
+          else if (r.action === 'age') applyAge(state, r, tgt, p, self, out);
+          else if (r.action === 'charm') applyCharm(state, r, tgt, p, out);
+          else if (r.action === 'reflect') applyReflect(state, r, tgt, p, self, out);
+          else if (r.action === 'divine') applyDivine(state, r, tgt, p, out);
+          else if (r.action === 'foresee') applyForesee(state, r, tgt, p, out);
+          else applyHit(state, r, tgt, p, false, out);
         }
         res.parts.push(`${hits.map((b) => b.dir.arrow).join('')} → ${state.players[mi].name}: ${out.join(', ') || 'без эффекта'}`);
       }
       const miss = r.beams.filter((b) => b.target == null);
       if (miss.length) res.parts.push(`${miss.map((b) => b.dir.arrow).join('')}: мимо, за край поля`);
       if (burnt) res.parts.push(`погашено плетений на пути: ${burnt}`);
+      if (revived) res.parts.push(`возвращено плетений: ${revived}`);
+      // Кровь: замкнувший платит здоровьем за мощь
+      if (r.blood && state.players[closer]) {
+        const c = state.players[closer];
+        c.hp -= RULES.pactCost * r.blood;
+        res.parts.push(`кровь: ${c.name} −${RULES.pactCost * r.blood} здоровья`);
+      }
     }
     for (const t of group) {
       if (state.board[idx(state, t.x, t.y)] !== t) continue;
@@ -716,6 +914,7 @@
     const ab = abilityOf(p);
     const plan = state.plans[pi];
     if (!ab || plan.ability || plan.ready || plan.skip || p.mana < ab.cost || state.over) return false;
+    if (ab.hpCost && p.hp <= ab.hpCost) return false;
     if (ab.target === 'tile') return state.board.some((t) => t && !t.burnt);
     return true;
   }
@@ -750,6 +949,29 @@
         } else if (ob.statuses.chill || ob.statuses.frozen) dealDamage(state, oi, 1, { attacker: pi, power: 1 }, out);
         else { addStatus(ob, 'chill', RULES.chillDuration); out.push(`${who(o, ob)}: озноб`); }
         break;
+      case 'growth': {
+        const c = p.creatures[0];
+        if (c) { c.hp += 3; c.maxHp += 3; out.push(`${c.name} +3 здоровья`); }
+        else { p.shield += 3; out.push('щит +3'); }
+        break;
+      }
+      case 'sacrifice': out.push(`−${ab.hpCost} здоровья, +${state.plans[pi].ability.gained || 0} маны (сразу при планировании)`); break;
+      case 'twist': {
+        const t = target && cell(state, target.x, target.y);
+        if (!t || t.burnt) { out.push('цель уже погасла'); break; }
+        t.conns = rotateMask(t.conns, 1); t.rot = ((t.rot || 0) + 1) % 4;
+        out.push(`«${CARD_BY_ID[t.cardId].name}» (${t.x + 1}:${t.y + 1}) повёрнуто`);
+        state.lastCast.push({ cells: [[t.x, t.y]], beams: [], name: ab.name });
+        // повёрнутое плетение могло замкнуть свой или соседние узоры
+        const seen = new Set();
+        for (const n of [t, ...DIRS.map((d) => cell(state, t.x + d.dx, t.y + d.dy))]) {
+          if (!n || n.burnt || n.charge || seen.has(n.id)) continue;
+          const g = groupOf(state, n);
+          g.forEach((q) => seen.add(q.id));
+          if (openEnds(state, g).length === 0) cast(state, g, pi, { depth: 1 });
+        }
+        break;
+      }
       case 'unravel': {
         const t = target && cell(state, target.x, target.y);
         if (!t || t.burnt) { out.push('цель уже погасла'); break; }
@@ -803,6 +1025,7 @@
     p.hand.splice(handIndex, 1);
     const paid = pay(p, cost.total);
     plan.tiles.push({ id: state.nextTileId++, cardId: cid, owner: pi, x, y, conns, rot: rot || 0, burnt: false, planned: true, paid });
+    plan.lastWasAbility = false;
     return true;
   }
 
@@ -811,14 +1034,15 @@
     const plan = state.plans[pi];
     const p = state.players[pi];
     if (plan.ready) return false;
-    if (plan.lastWasAbility && plan.ability) {
-      p.mana += plan.ability.cost;
+    const undoAbility = () => {
+      const a = plan.ability;
+      p.mana += a.cost - (a.gained || 0); p.hp += a.hpCost || 0;
       plan.ability = null; plan.lastWasAbility = false;
-      return true;
-    }
+    };
+    if (plan.lastWasAbility && plan.ability) { undoAbility(); return true; }
     const t = plan.tiles.pop();
     if (!t) {
-      if (plan.ability) { p.mana += plan.ability.cost; plan.ability = null; return true; }
+      if (plan.ability) { undoAbility(); return true; }
       return false;
     }
     p.mana += t.paid.mana; p.hp += t.paid.hp;
@@ -835,7 +1059,15 @@
       if (!t || t.burnt) return false;
     }
     p.mana -= ab.cost;
-    state.plans[pi].ability = { cost: ab.cost, x: target && target.x, y: target && target.y };
+    const pl = { cost: ab.cost, x: target && target.x, y: target && target.y };
+    // Мгновенная способность (Жертва): действует сразу при планировании, отменяется вместе с планом
+    if (ab.instant && ab.id === 'sacrifice') {
+      p.hp -= ab.hpCost;
+      const before = p.mana;
+      p.mana = Math.min(RULES.maxMana, p.mana + RULES.sacrificeMana);
+      pl.gained = p.mana - before; pl.hpCost = ab.hpCost;
+    }
+    state.plans[pi].ability = pl;
     state.plans[pi].lastWasAbility = true;
     return true;
   }
@@ -968,9 +1200,10 @@
         if (b === m && (m.statuses.armor || hasGolem(m))) out.push('броня гасит горение');
         else { b.hp -= 1; out.push(`${who(m, b)} горит (−1)`); }
       }
-      for (const k of ['wet', 'burn', 'chill', 'mire', 'blind', 'armor']) if (b.statuses[k]) { b.statuses[k]--; if (!b.statuses[k]) delete b.statuses[k]; }
+      if (b === m && b.statuses.regen && m.hp < RULES.maxHp) { const before = m.hp; m.hp = Math.min(RULES.maxHp, m.hp + RULES.regenAmount); out.push(`рост +${m.hp - before}`); }
+      for (const k of ['wet', 'burn', 'chill', 'mire', 'blind', 'armor', 'regen', 'mirror', 'snare', 'foresight']) if (b.statuses[k]) { b.statuses[k]--; if (!b.statuses[k]) delete b.statuses[k]; }
     }
-    m.creatures = m.creatures.filter((c) => { if (c.hp <= 0) { out.push(`${c.name} сгорает`); return false; } return true; });
+    m.creatures = m.creatures.filter((c) => { if (c.hp <= 0) { out.push(`${c.name} сгорает`); fall(m, c); return false; } return true; });
     for (const c of m.creatures.slice()) {
       if (c.statuses.frozen === 1) delete c.statuses.frozen;
       if (c.statuses.frozen || c.statuses.stun) {
@@ -980,20 +1213,44 @@
         continue;
       }
       const o = state.players[opp(pi)];
-      if (c.kind === 'fire' || c.kind === 'storm') {
-        const dmg = c.kind === 'storm' && bearerOf(o).statuses.wet ? 2 : 1;
-        const o2 = [];
-        dealDamage(state, opp(pi), dmg, { power: dmg }, o2);
-        out.push(`${c.name} атакует: ${o2.join(', ')}`);
-      } else if (c.kind === 'water' && m.hp < RULES.maxHp) { m.hp += 1; out.push(`${c.name} лечит +1`); }
-      else if (c.kind === 'earth') {
-        m.shield += 1;
-        const o2 = [];
-        dealDamage(state, opp(pi), 1, { power: 1 }, o2);
-        out.push(`${c.name}: щит +1, камень — ${o2.join(', ')}`);
-      } else if (c.kind === 'ice') {
-        const ob = bearerOf(o);
-        if (!ob.statuses.chill && !ob.statuses.frozen && !ob.statuses.wet) { addStatus(ob, 'chill', RULES.chillDuration); out.push(`${c.name} студит ${who(o, ob)}`); }
+      const ob = bearerOf(o);
+      const hit = (dmg, label) => { const o2 = []; dealDamage(state, opp(pi), dmg, { power: dmg }, o2); out.push(`${c.name} ${label || 'атакует'}: ${o2.join(', ')}`); };
+      switch (c.kind) {
+        case 'salamander': case 'imp': hit(1); break;
+        case 'sparkler': hit(ob.statuses.wet ? 2 : 1); break;
+        case 'future': hit(2); break;
+        case 'hellhound':
+          hit(2);
+          m.hp -= 1; out.push(`${m.name} платит гончей 1 здоровья`);
+          break;
+        case 'wolf': {
+          const pack = m.creatures.filter((x) => x !== c && CREATURES[x.kind].beast).length;
+          hit(1 + pack, pack ? `со стаей (${pack + 1})` : 'атакует');
+          break;
+        }
+        case 'frostfiend':
+          hit(1);
+          if (!ob.statuses.chill && !ob.statuses.frozen && !(ob !== o && CREATURES[ob.kind].construct)) { addStatus(ob, 'chill', RULES.chillDuration); out.push(`${c.name} студит ${who(o, ob)}`); }
+          break;
+        case 'undine':
+          if (!ob.statuses.wet && !(ob !== o && CREATURES[ob.kind].construct)) { addStatus(ob, 'wet', RULES.wetDuration); out.push(`${c.name} мочит ${who(o, ob)}`); }
+          break;
+        case 'iceguard':
+          if (!ob.statuses.chill && !ob.statuses.frozen && !ob.statuses.wet && !(ob !== o && CREATURES[ob.kind].construct)) { addStatus(ob, 'chill', RULES.chillDuration); out.push(`${c.name} студит ${who(o, ob)}`); }
+          break;
+        case 'golem':
+          m.shield += 1;
+          hit(1, 'щит +1, камень');
+          break;
+        case 'treant':
+          if (m.hp < RULES.maxHp) { const before = m.hp; m.hp = Math.min(RULES.maxHp, m.hp + 2); out.push(`${c.name} лечит +${m.hp - before}`); }
+          break;
+        case 'lakespirit': {
+          const k = NEGATIVE.find((x) => m.statuses[x]);
+          if (k) { delete m.statuses[k]; out.push(`${c.name} снимает «${STATUS_NAMES[k]}»`); }
+          if (m.mana < RULES.maxMana) { m.mana += 1; out.push(`${c.name}: +1 маны`); }
+          break;
+        }
       }
     }
     if (out.length) log(state, `${m.name}, начало хода: ${out.join('; ')}.`, 'tick');
@@ -1072,7 +1329,7 @@
     createGame, planMoves, planPlace, planUndo, planAbility, planReady, resolveRound,
     canUseAbility, abilityOf, abilityTargets, canPlace, rotateMask, uniqueRotations, placeCost, zoneSurcharge, colDistance,
     groupOf, openEnds, activeGroups, analyze, forecast, rewindSnapshot, canAfford, paySplit, clone, previewPlacement,
-    isExhausted, focusDir, viewBoard, viewState, cell, idx,
+    isExhausted, focusDir, viewBoard, viewState, cell, idx, chooseProphecy, pathBudget, isBend, CREATURE_BY_ESSENCE,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DOM_ENGINE = api;

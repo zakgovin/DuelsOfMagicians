@@ -1,5 +1,5 @@
 // Запуск: node tests/engine.test.js
-// v0.8: игрок 0 — слева, игрок 1 — справа; ходы одновременные, всё срабатывает в конце общего хода.
+// v1.0: игрок 0 — слева, игрок 1 — справа; ходы одновременные; пять магических школ.
 'use strict';
 const assert = require('assert');
 const D = require('../js/cards.js');
@@ -23,9 +23,9 @@ const DOWN = 0, LEFT = 1, UP = 2, RIGHT = 3;
 const H = 1;
 
 function game(_, cls) {
-  cls = cls || ['pyro', 'keeper'];
+  cls = cls || ['elemental', 'druid'];
   return E.createGame({
-    decks: [D.PRESET_DECKS[cls[0]].cards, D.PRESET_DECKS[cls[1]].cards],
+    decks: [D.PRESET_DECKS[D.defaultDeck(cls[0])].cards, D.PRESET_DECKS[D.defaultDeck(cls[1])].cards],
     players: [{ name: 'Лев', cls: cls[0] }, { name: 'Прав', cls: cls[1] }], seed: 42, first: 0,
   });
 }
@@ -42,13 +42,18 @@ function end(s) { for (const pi of [0, 1]) if (!s.plans[pi].ready) E.planReady(s
 const hp = (s, i) => s.players[i].hp;
 const lastSpell = (s) => (s.log.filter((l) => l.kind === 'spell').pop() || {}).text || '';
 
-console.log('Engine v0.8');
+console.log('Engine v1.0');
 
 test('готовые колоды полные, только свои и нейтральные плетения', () => {
-  for (const [cls, deck] of Object.entries(D.PRESET_DECKS)) {
-    assert.strictEqual(deck.cards.length, D.RULES.deckSize, cls);
-    for (const id of deck.cards) assert(D.cardAllowed(D.CARD_BY_ID[id], cls), `${id} не для ${cls}`);
+  for (const [key, deck] of Object.entries(D.PRESET_DECKS)) {
+    assert.strictEqual(deck.cards.length, D.RULES.deckSize, key);
+    for (const id of deck.cards) assert(D.cardAllowed(D.CARD_BY_ID[id], deck.cls), `${id} не для ${deck.cls}`);
   }
+  for (const cls of Object.keys(D.CLASSES)) {
+    assert.strictEqual(Object.values(D.PRESET_DECKS).filter((d) => d.cls === cls).length, 3, `три колоды у ${cls}`);
+    assert(D.defaultDeck(cls), cls);
+  }
+  assert(!D.CARDS.some((c) => c.comps.includes('heal') && c.classes.includes('elemental')), 'у Элементалиста нет лечения');
 });
 
 test('доплата за дальность — по колонкам от своего края: 3 бесплатно, дальше +1', () => {
@@ -142,7 +147,7 @@ test('мана: восстановление в начале хода до по�
 test('линия созданий: слабый луч гаснет на первом создании, мощный пробивает в мага', () => {
   const s = game();
   const R = s.players[1];
-  R.creatures = [{ kind: 'none', name: 'Фамильяр', glyph: '', hp: 1, maxHp: 1, statuses: {} },
+  R.creatures = [{ kind: 'familiar', name: 'Фамильяр', glyph: '', hp: 1, maxHp: 1, statuses: {} },
                  { kind: 'none', name: 'Фамильяр-2', glyph: '', hp: 9, maxHp: 9, statuses: {} }];
   plan(s, 0, 'a_strike_l', 0, 4, H);
   plan(s, 0, 'f_plain', 1, 4, RIGHT);   // мощь 2: 1 по созданию, остаток гаснет
@@ -151,7 +156,7 @@ test('линия созданий: слабый луч гаснет на пер�
   assert.strictEqual(R.creatures.length, 1);
   // мощь 8+: остаток проходит в мага
   const t = game();
-  t.players[1].creatures = [{ kind: 'none', name: 'Фамильяр', glyph: '', hp: 3, maxHp: 3, statuses: {} }];
+  t.players[1].creatures = [{ kind: 'familiar', name: 'Фамильяр', glyph: '', hp: 3, maxHp: 3, statuses: {} }];
   plan(t, 0, 'a_strike_l', 0, 2, H);
   plan(t, 0, 'n_line', 1, 2, H);
   plan(t, 0, 'n_line', 2, 2, H);
@@ -164,25 +169,25 @@ test('линия созданий: слабый луч гаснет на пер�
 
 test('самопожертвование: Ледяной страж встаёт первым в линию', () => {
   const s = game();
-  s.players[0].creatures = [{ kind: 'none', name: 'Фамильяр', glyph: '', hp: 5, maxHp: 5, statuses: {} }];
+  s.players[0].creatures = [{ kind: 'familiar', name: 'Фамильяр', glyph: '', hp: 5, maxHp: 5, statuses: {} }];
   plan(s, 0, 'x_iceguard', 1, 4, 2);    // угол S|W: запад — к фокусу, юг открыт
   plan(s, 0, 'n_end', 1, 5, 0);         // закрывает юг
   plan(s, 0, 'f_plain', 0, 4, LEFT);    // связь E — к углу, стреляет влево — в себя
   end(s);
-  assert.strictEqual(s.players[0].creatures[0].kind, 'ice', lastSpell(s));
+  assert.strictEqual(s.players[0].creatures[0].kind, 'iceguard', lastSpell(s));
   assert.strictEqual(s.players[0].creatures.length, 2);
 });
 
 test('голем: пока жив — хозяин в броне; Лёд по голему впереди рассыпает его', () => {
   const s = game();
-  s.players[1].creatures = [{ kind: 'earth', name: 'Голем', glyph: '', hp: 10, maxHp: 10, statuses: {} }];
+  s.players[1].creatures = [{ kind: 'golem', name: 'Голем', glyph: '', hp: 10, maxHp: 10, statuses: {} }];
   plan(s, 0, 'a_strike_l', 0, 4, H);
   plan(s, 0, 'f_plain', 1, 4, RIGHT);   // удар 2 − броня 4 → 0
   end(s);
   assert.strictEqual(s.players[1].creatures[0].hp, 10 + 0);
   // проверка рассыпания — через прямой вызов прогноза
   const u = game();
-  u.players[1].creatures = [{ kind: 'earth', name: 'Голем', glyph: '', hp: 10, maxHp: 10, statuses: {} }];
+  u.players[1].creatures = [{ kind: 'golem', name: 'Голем', glyph: '', hp: 10, maxHp: 10, statuses: {} }];
   plan(u, 0, 'x_frostbite', 0, 4, 1);   // угол E|S: восток к фокусу, юг открыт
   plan(u, 0, 'n_end', 0, 5, 0);         // закрывает юг (связь вверх)
   plan(u, 0, 'f_plain', 1, 4, RIGHT);   // связь W — к углу, стреляет вправо
@@ -190,20 +195,44 @@ test('голем: пока жив — хозяин в броне; Лёд по г
   assert.strictEqual(u.players[1].creatures.length, 0, lastSpell(u));
 });
 
-test('способности: Искра гаснет на создании; Каменная стойка даёт броню', () => {
-  const s = game(null, ['pyro', 'keeper']);
-  s.players[1].creatures = [{ kind: 'none', name: 'Фамильяр', glyph: '', hp: 5, maxHp: 5, statuses: {} }];
+test('способности: Ливень мочит обоих; Дикий рост усиливает первое создание', () => {
+  const s = game(null, ['elemental', 'druid']);
+  s.players[1].creatures = [{ kind: 'familiar', name: 'Фамильяр', glyph: '', hp: 5, maxHp: 5, statuses: {} }];
   s.players[0].mana = 10; s.players[1].mana = 10;
   assert(E.planAbility(s, 0));
   assert(E.planAbility(s, 1));
   assert.strictEqual(E.planAbility(s, 0), false, 'раз за ход');
   end(s);
-  assert.strictEqual(hp(s, 1), MAX);
-  assert(s.players[1].statuses.armor || s.players[1].creatures[0].hp === 5);
+  assert(s.players[0].statuses.wet, 'Элементалист мокрый');
+  assert.strictEqual(s.players[1].creatures[0].hp, 8);
+  assert.strictEqual(s.players[1].creatures[0].maxHp, 8);
+});
+
+test('Жертва Демонолога: сразу здоровье в ману, отмена возвращает', () => {
+  const s = game(null, ['demon', 'druid']);
+  const p = s.players[0];
+  p.mana = 0;
+  assert(E.planAbility(s, 0));
+  assert.strictEqual(p.hp, MAX - D.RULES.sacrificeHp);
+  assert.strictEqual(p.mana, D.RULES.sacrificeMana);
+  assert(E.planUndo(s, 0));
+  assert.strictEqual(p.hp, MAX);
+  assert.strictEqual(p.mana, 0);
+  p.hp = D.RULES.sacrificeHp;
+  assert.strictEqual(E.planAbility(s, 0), false, 'нельзя убить себя Жертвой');
+});
+
+test('Поворот Арканиста: плетение на поле поворачивается на 90°', () => {
+  const s = game(null, ['arcane', 'druid']);
+  s.board[E.idx(s, 6, 4)] = { id: 900, cardId: 'n_line', owner: 1, x: 6, y: 4, conns: 5, rot: 0, burnt: false };
+  s.players[0].mana = 10;
+  assert(E.planAbility(s, 0, { x: 6, y: 4 }));
+  end(s);
+  assert.strictEqual(E.cell(s, 6, 4).conns, 10);
 });
 
 test('Хрономант: Распутывание гасит плетение в конце хода', () => {
-  const s = game(null, ['chrono', 'keeper']);
+  const s = game(null, ['chrono', 'druid']);
   plan(s, 1, 'a_strike_l', 10, 1, 0);
   end(s);
   assert(E.cell(s, 10, 1) && !E.cell(s, 10, 1).burnt);
@@ -238,7 +267,7 @@ test('противоположности гасят друг друга; три 
 });
 
 test('пепел: Прозрение замешивает выгоревшие плетения в колоду', () => {
-  const s = game(null, ['chrono', 'keeper']);
+  const s = game(null, ['chrono', 'druid']);
   const me = s.players[0];
   plan(s, 0, 'a_insight_e', 0, 4, RIGHT);  // связь W? концевое: поворот 3 — связь на запад (в край)… используем фокус влево
   s.plans[0].tiles = [];
@@ -274,11 +303,200 @@ test('заморожен — пропускает планирование; сл
   assert.strictEqual(s.winner, 0);
 });
 
+
+// ---------- Новые школы (v1.0) ----------
+// Узор из плетения cardId (прямая, горизонтально) и фокуса: в противника (2 плетения) или в себя (3 плетения)
+function shoot(s, pi, cardId, y, toSelf) {
+  if (pi === 0) {
+    if (toSelf) { plan(s, 0, 'f_plain', 0, y, LEFT); plan(s, 0, cardId, 1, y, H); plan(s, 0, 'n_end', 2, y, 3); }
+    else { plan(s, 0, cardId, 0, y, H); plan(s, 0, 'f_plain', 1, y, RIGHT); }
+  } else {
+    if (toSelf) { plan(s, 1, 'f_plain', 12, y, RIGHT); plan(s, 1, cardId, 11, y, H); plan(s, 1, 'n_end', 10, y, 1); }
+    else { plan(s, 1, cardId, 12, y, H); plan(s, 1, 'f_plain', 11, y, LEFT); }
+  }
+}
+const creature = (kind, hpv) => ({ kind, name: E.CREATURES[kind].name, glyph: '', hp: hpv, maxHp: hpv, statuses: {} });
+const tileAt = (s, x, y, cardId, owner, conns, burnt) => { const t = { id: 800 + x * 10 + y, cardId, owner, x, y, conns, rot: 0, burnt: !!burnt, ashed: !!burnt }; s.board[E.idx(s, x, y)] = t; return t; };
+
+test('Жизнь: удар лечит замкнувшего; Корни — вязкость', () => {
+  const s = game(null, ['druid', 'elemental']);
+  s.players[0].hp = 20;
+  shoot(s, 0, 'x_thornlash', 4);
+  end(s);
+  assert.strictEqual(hp(s, 1), MAX - 3, lastSpell(s));
+  assert.strictEqual(hp(s, 0), 22);
+  const T = (id, y, conns) => ({ id: y + 1, cardId: id, x: 0, y, conns: conns || 5, owner: 0 });
+  const r = E.analyze(s, [T('f_plain', 0, 4), T('x_roots', 1), T('a_strike_l', 2)], 0);
+  assert.strictEqual(r.name, 'Удар: Корни');
+});
+
+test('Пламя бездны: у Демонолога огонь и лёд сплавляются, у других гасят друг друга', () => {
+  const s = game(null, ['demon', 'elemental']);
+  const T = (id, y, conns) => ({ id: y + 1, cardId: id, x: 0, y, conns: conns || 5, owner: 0 });
+  const g = [T('f_plain', 0, 4), T('x_hellfire', 1), T('a_strike_l', 2)];
+  assert.strictEqual(E.analyze(s, g, 0).element, 'fire+ice');
+  assert.strictEqual(E.analyze(s, g, 1).element, 'pure');
+});
+
+test('Сила: мимо брони и гасит на пути вдвое больше', () => {
+  const s = game(null, ['arcane', 'druid']);
+  s.players[1].statuses.armor = 5;
+  tileAt(s, 5, 4, 'n_line', 1, 5); tileAt(s, 6, 4, 'n_line', 1, 5);
+  shoot(s, 0, 'a_force_l', 4);
+  end(s);
+  assert.strictEqual(hp(s, 1), MAX - 2, lastSpell(s));
+  assert(E.cell(s, 5, 4).burnt && E.cell(s, 6, 4).burnt, 'мощь 2 гасит 2 плетения');
+});
+
+test('Старение: в противника — мимо щита и созданий; в себя — омоложение', () => {
+  const s = game(null, ['chrono', 'druid']);
+  const R = s.players[1];
+  R.shield = 5; R.creatures = [creature('familiar', 9)];
+  s.players[0].hp = 20;
+  shoot(s, 0, 'a_age_l', 4);
+  shoot(s, 0, 'a_age_l', 7, true);
+  end(s);
+  assert.strictEqual(hp(s, 1), MAX - 2);
+  assert.strictEqual(R.shield, 5);
+  assert.strictEqual(R.creatures[0].hp, 9);
+  assert.strictEqual(hp(s, 0), 26);
+});
+
+test('Очарование: создание противника переходит на сторону замкнувшего; нет созданий — минус мана', () => {
+  const s = game(null, ['demon', 'druid']);
+  s.players[1].creatures = [creature('wolf', 3)];
+  shoot(s, 0, 'a_charm_l', 4);
+  end(s);
+  assert.strictEqual(s.players[1].creatures.length, 0);
+  assert.strictEqual(s.players[0].creatures[0].kind, 'wolf');
+  const t = game(null, ['demon', 'druid']);
+  t.players[1].mana = 10;
+  shoot(t, 0, 'a_charm_l', 4);
+  end(t);
+  assert.strictEqual(t.players[1].mana, 10 - 2 + D.RULES.manaPerTurn);
+});
+
+test('Зеркало отражает удар в противника; Захват крадёт его лечение', () => {
+  const s = game(null, ['arcane', 'druid']);
+  shoot(s, 0, 'a_mirror_l', 4, true);
+  end(s);
+  assert(s.players[0].statuses.mirror, 'Зеркало на себе');
+  shoot(s, 1, 'a_strike_l', 6);
+  end(s);
+  assert.strictEqual(hp(s, 0), MAX, lastSpell(s));
+  assert.strictEqual(hp(s, 1), MAX - 2, lastSpell(s));
+
+  const t = game(null, ['arcane', 'druid']);
+  shoot(t, 0, 'a_mirror_l', 4);
+  end(t);
+  assert(t.players[1].statuses.snare, 'Захват на противнике');
+  t.players[0].hp = 20; t.players[1].hp = 20;
+  shoot(t, 1, 'a_heal_l', 6, true);
+  end(t);
+  assert.strictEqual(hp(t, 0), 24, lastSpell(t));
+  assert.strictEqual(hp(t, 1), 20);
+});
+
+test('Барьер: неживое создание встаёт первым', () => {
+  const s = game(null, ['arcane', 'druid']);
+  s.players[0].creatures = [creature('familiar', 3)];
+  plan(s, 0, 'f_plain', 0, 4, LEFT);
+  plan(s, 0, 'a_barrier_c', 1, 4, 2);
+  plan(s, 0, 'n_end', 1, 5, 0);
+  end(s);
+  const b = s.players[0].creatures[0];
+  assert.strictEqual(b.kind, 'barrier', lastSpell(s));
+  assert.strictEqual(b.hp, 2 * 4 + 2);
+});
+
+test('Излом поворачивает луч: вверх — мимо, влево — обратно в стрелявшего', () => {
+  const s = game(null, ['arcane', 'druid']);
+  tileAt(s, 6, 4, 'p_bend', 1, E.rotateMask(1, UP));
+  shoot(s, 0, 'a_strike_l', 4);
+  end(s);
+  assert.strictEqual(hp(s, 1), MAX, lastSpell(s));
+  assert(!E.cell(s, 6, 4).burnt, 'Излом не гаснет от луча');
+  const t = game(null, ['arcane', 'druid']);
+  tileAt(t, 6, 4, 'p_bend', 1, E.rotateMask(1, LEFT));
+  shoot(t, 0, 'a_strike_l', 4);
+  end(t);
+  assert.strictEqual(hp(t, 0), MAX - 2, lastSpell(t));
+});
+
+test('Возврат: луч оживляет выгоревшее плетение и делает его своим', () => {
+  const s = game(null, ['chrono', 'druid']);
+  tileAt(s, 6, 4, 'n_line', 1, 5, true);
+  s.players[1].ash.push('n_line');
+  plan(s, 0, 'a_strike_l', 0, 4, H);
+  plan(s, 0, 't_revive_l', 1, 4, H);
+  plan(s, 0, 'f_plain', 2, 4, RIGHT);
+  end(s);
+  const t = E.cell(s, 6, 4);
+  assert(!t.burnt && t.owner === 0, lastSpell(s));
+  assert(!s.players[1].ash.includes('n_line'));
+});
+
+test('Прорицание: выбор одного из верхних плетений колоды', () => {
+  const s = game(null, ['chrono', 'druid']);
+  const me = s.players[0];
+  shoot(s, 0, 'a_divine_l', 4, true);
+  end(s);
+  assert.strictEqual(me.prophecy.length, 3, lastSpell(s));
+  const pick = me.prophecy[1], deckLen = me.deck.length, handLen = me.hand.length;
+  assert(E.chooseProphecy(s, 0, 1));
+  assert.strictEqual(me.hand[me.hand.length - 1], pick);
+  assert.strictEqual(me.hand.length, handLen + 1);
+  assert.strictEqual(me.deck.length, deckLen + 2);
+  assert.strictEqual(me.prophecy, null);
+});
+
+test('Предвидение действует в следующий ход', () => {
+  const s = game(null, ['chrono', 'druid']);
+  plan(s, 0, 'f_plain', 0, 4, LEFT);
+  plan(s, 0, 'a_foresee_e', 1, 4, 3);
+  end(s);
+  assert.strictEqual(s.players[0].statuses.foresight, 1, lastSpell(s));
+});
+
+test('Кровь: +2 к мощи, замкнувший платит здоровьем', () => {
+  const s = game(null, ['demon', 'druid']);
+  plan(s, 0, 'a_strike_l', 0, 4, H);
+  plan(s, 0, 'b_pact_l', 1, 4, H);
+  plan(s, 0, 'f_plain', 2, 4, RIGHT);
+  end(s);
+  assert.strictEqual(hp(s, 1), MAX - 6, lastSpell(s));
+  assert.strictEqual(hp(s, 0), MAX - D.RULES.pactCost);
+});
+
+test('Создания: волчья стая, эхо погибшего, страж грядущего', () => {
+  const s = game(null, ['druid', 'elemental']);
+  s.players[0].creatures = [creature('wolf', 3), creature('wolf', 3), creature('bear', 7)];
+  end(s);
+  assert.strictEqual(hp(s, 1), MAX - 6, 'каждый волк бьёт 1 + 2 зверя');
+
+  const t = game(null, ['chrono', 'druid']);
+  t.players[0].fallen = ['wolf'];
+  plan(t, 0, 'f_plain', 0, 4, LEFT);
+  plan(t, 0, 'x_echo', 1, 4, 2);
+  plan(t, 0, 'n_end', 1, 5, 0);
+  end(t);
+  assert.strictEqual(t.players[0].creatures[0].kind, 'wolf', lastSpell(t));
+
+  const u = game(null, ['chrono', 'druid']);
+  plan(u, 0, 'f_plain', 0, 4, LEFT);
+  plan(u, 0, 'x_future', 1, 4, 2);
+  plan(u, 0, 'n_end', 1, 5, 0);
+  end(u); end(u); end(u);
+  assert.strictEqual(u.players[0].creatures[0] && u.players[0].creatures[0].kind, 'future', u.log.map((l) => l.text).join('\n'));
+});
+
 test('ИИ планирует и доигрывает партии', () => {
-  for (const [a, b] of [['pyro', 'keeper'], ['chrono', 'storm']]) {
-    const s = E.createGame({ decks: [D.PRESET_DECKS[a].cards, D.PRESET_DECKS[b].cards], players: [{ name: 'a', cls: a }, { name: 'b', cls: b }], seed: 7 });
+  for (const [a, b] of [['elemental:aggro', 'druid:balance'], ['chrono:control', 'arcane:control'], ['demon:control', 'druid:aggro']]) {
+    const ca = D.PRESET_DECKS[a].cls, cb = D.PRESET_DECKS[b].cls;
+    const s = E.createGame({ decks: [D.PRESET_DECKS[a].cards, D.PRESET_DECKS[b].cards], players: [{ name: 'a', cls: ca }, { name: 'b', cls: cb }], seed: 7 });
     let n = 0;
-    while (!s.over && n++ < 60) for (const pi of [0, 1]) if (!s.plans[pi].ready && !s.plans[pi].skip) { AI.planTurn(s, pi, { noise: 0 }); E.planReady(s, pi); }
+    const fast = { noise: 0, budgetMs: 150, samples: 1, predictMs: 40, lookahead: 1, lookMs: 30 };
+    while (!s.over && n++ < 60) for (const pi of [0, 1]) if (!s.plans[pi].ready && !s.plans[pi].skip) { AI.planTurn(s, pi, fast); E.planReady(s, pi); }
     assert(s.over, 'партия завершилась');
   }
 });

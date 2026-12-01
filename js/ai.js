@@ -1,4 +1,4 @@
-// Duels of Magicians — ИИ v0.9: планирует целый ход (несколько плетений и способность)
+// Duels of Magicians — ИИ v1.0: планирует целый ход (несколько плетений и способность)
 // поиском лучом по планам; руку и план противника не видит.
 (function (root) {
   'use strict';
@@ -17,14 +17,15 @@
   };
   // foeCls — класс противника: против Криоманта быть мокрым опасно — заморозят сразу
   function mageValue(m, foeCls) {
-    const wetDanger = foeCls === 'cryo' ? W.wetCryo : W.wet;
+    const wetDanger = foeCls === 'elemental' ? W.wetCryo : W.wet; // мокрого Элементалист замораживает и бьёт молнией вдвое
     if (m.neutralized || m.hp <= 0) return -1000;
     // мана: копить выше «потолок − восстановление» бессмысленно — излишек сгорит при восстановлении;
     // плетения: рука всё равно доберётся до 5, ценен только общий запас (колода + рука)
     const useful = Math.max(0, RULES.maxMana - RULES.manaPerTurn);
     let v = m.hp * 1.0 + m.shield * W.shield + Math.min(m.mana, useful) * W.mana + Math.max(0, m.mana - useful) * 0.03 + (m.hand.length + m.deck.length) * W.cards;
-    for (const c of m.creatures) v += c.hp * W.crHp + (c.kind === 'fire' || c.kind === 'storm' || c.kind === 'earth' ? W.crBonus : 1);
-    if (m.creatures.some((c) => c.kind === 'earth')) v += W.golem; // голем — постоянная броня
+    const beasts = m.creatures.filter((c) => ENG.CREATURES[c.kind].beast).length;
+    for (const c of m.creatures) v += c.hp * W.crHp + creatureBonus(c, beasts);
+    if (m.creatures.some((c) => c.kind === 'golem')) v += W.golem; // голем — постоянная броня
     const s = (m.creatures[0] || m).statuses;
     if (m.statuses.frozen) v -= W.frozen;
     if (m.statuses.stun) v -= 5;
@@ -34,8 +35,18 @@
     if (m.statuses.mire) v -= 1.5 * m.statuses.mire;
     if (m.statuses.blind) v -= 2;
     if (m.statuses.armor) v += W.armor * m.statuses.armor;
+    if (m.statuses.mirror) v += 3;
+    if (m.statuses.snare) v -= 3;
+    if (m.statuses.regen) v += RULES.regenAmount * m.statuses.regen;
+    if (m.statuses.foresight) v += 1;
     v += Math.min(m.ash.length, 10) * 0.05;
     return v;
+  }
+  // Ценность создания сверх его здоровья: сколько оно делает каждый ход
+  const CREATURE_BONUS = { salamander: 3, sparkler: 3, imp: 3, golem: 3, frostfiend: 4, hellhound: 4, future: 5, treant: 4, lakespirit: 2.5, undine: 2.5, iceguard: 2, bear: 1.5, familiar: 1, echo: 1, barrier: 0.5 };
+  function creatureBonus(c, beasts) {
+    if (c.kind === 'wolf') return 2 + 1.5 * (beasts - 1);
+    return CREATURE_BONUS[c.kind] != null ? CREATURE_BONUS[c.kind] : W.crBonus;
   }
 
   // Грубая оценка вреда удара/чар по магу m (без копирования состояния)
@@ -68,9 +79,16 @@
       case 'earth+ice+water': extra += cold(true) + (riders ? 4 : 0); break;
       case 'fire+storm+water': if (withDamage) dmg += 3; break;
       case 'ice+storm+water': if (withDamage) dmg += 2; extra += cold(true); break;
+      case 'life': if (withDamage) dmg += 1; extra += 2; break;
+      case 'earth+life': if (withDamage) dmg += 2; extra += 2 + (riders ? 4 : 0); break;
+      case 'life+water': if (withDamage) dmg += 1; extra += 3 + (riders ? 2 : 0); break;
+      case 'earth+life+water': if (withDamage) dmg += 2; extra += 2 + (riders ? 6 : 0); break;
+      case 'fire+ice': if (withDamage) dmg += 3; if (riders) extra += 2.5 + cold(false) * 0.5; break;
+      case 'pure': break;
+      default: if (withDamage) dmg += r.essIds.length;
     }
     const armored = m.statuses.armor || m.creatures.some((c) => c.kind === 'earth');
-    if (!pierce && armored && withDamage && !r.essIds.includes('ice') && !r.timeIds.length && p < RULES.armorBreakPower) { dmg = Math.max(0, dmg - RULES.armorPerHit); extra -= RULES.armorThorns * 1.2; }
+    if (!pierce && r.action !== 'force' && armored && withDamage && !r.essIds.includes('ice') && !r.timeIds.length && p < RULES.armorBreakPower) { dmg = Math.max(0, dmg - RULES.armorPerHit); extra -= RULES.armorThorns * 1.2; }
     if (!pierce && m.shield) dmg -= Math.min(m.shield, dmg) * 0.6;
     // линия созданий: слабый луч останавливается на первом создании
     if (m.creatures.length) dmg = p >= RULES.overflowPower ? Math.max(0, dmg - m.creatures[0].hp) + 0.6 * Math.min(dmg, m.creatures[0].hp) : 0.6 * Math.min(dmg, m.creatures[0].hp);
@@ -92,14 +110,26 @@
         const snap = ENG.rewindSnapshot(state, t);
         if (snap) v += -sign * ((snap.hp - m.hp) + 0.6 * (snap.shield - m.shield));
       }
-      if (r.action === 'strike') v += sign * harmEstimate(r, m, p, true);
+      const self = t === r.closer;
+      if (r.action === 'strike' || r.action === 'force') v += sign * harmEstimate(r, m, p, true);
+      else if (r.action === 'age') v += self ? -sign * Math.min(p + 2, RULES.maxHp - m.hp + 1) : sign * (p + (m.hp - p <= 0 ? 200 : 0));
+      else if (r.action === 'construct') v -= sign * (0.6 * (2 * p + 2) + 1);
+      else if (r.action === 'charm') {
+        const c = m.creatures.find((x) => !ENG.CREATURES[x.kind].construct);
+        v += sign * (c ? (p * RULES.charmRatio >= c.hp ? 2 * (c.hp * W.crHp + creatureBonus(c, 1)) : Math.min(p, c.hp) * W.crHp) : 0.45 * Math.min(p, m.mana));
+      }
+      else if (r.action === 'reflect') v += self ? -sign * 3 : sign * 3;
+      else if (r.action === 'divine') v -= sign * 2;
+      else if (r.action === 'foresee') v -= sign * 1.5;
       else if (!r.action) v += sign * harmEstimate(r, m, p, false);
       else if (r.action === 'ward') v -= sign * (0.6 * (p + 2 * r.essIds.length) * (r.essences.earth ? 2 : 1) + (r.essIds.length && !m.statuses.armor ? RULES.armorDuration * 1.5 : 0));
       else if (r.action === 'heal') v -= sign * Math.min(p + 2 * r.essIds.length, RULES.maxHp - m.hp + 1);
-      else if (r.action === 'summon') v -= sign * (0.6 * (p + 2) + 3);
+      else if (r.action === 'summon') v -= sign * (0.6 * (p + 2) + 3 + (r.creature === 'future' ? 4 : 0));
       else if (r.action === 'insight') v -= sign * (1.2 * Math.min(1 + Math.floor(p / 3) + r.essIds.length, m.deck.length + m.ash.length, RULES.maxHand - m.hand.length) + 0.25 * m.ash.length);
       else if (r.action === 'channel') v -= sign * 0.4 * Math.min(p + 2 + 2 * r.essIds.length, RULES.maxMana - m.mana);
     }
+    // Кровь: замкнувший платит здоровьем
+    if (r.blood && r.closer != null) v += (r.closer === me ? -1 : 1) * RULES.pactCost * r.blood;
     return v;
   }
 
@@ -216,6 +246,14 @@
     return out;
   }
 
+  // Какое плетение взять по Прорицанию: самое дорогое, при равенстве — с действием
+  function chooseProphecyIndex(state, me) {
+    const list = state.players[me].prophecy;
+    let best = 0, bestV = -1;
+    list.forEach((id, i) => { const c = CARD_BY_ID[id]; const v = c.cost * 2 + c.comps.length + (c.creature ? 1 : 0); if (v > bestV) { bestV = v; best = i; } });
+    return best;
+  }
+
   // Скрыть то, чего ИИ знать не может: порядок колод и руку противника (берётся случайная из его плетений)
   function hideInfo(s, me) {
     const shuffle = (arr) => { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; };
@@ -304,8 +342,16 @@
     const maxTiles = opts.maxTiles || RULES.maxHand;
     const plan0 = state.plans[me];
     if (plan0.ready || plan0.skip) return null;
+    // Прорицание: выбрать плетение из отложенных (самое дорогое — обычно самое сильное)
+    if (state.players[me].prophecy && state.players[me].prophecy.length) ENG.chooseProphecy(state, me, chooseProphecyIndex(state, me));
 
-    const preds = opts.predict === false ? [] : predictOpponent(state, me, opts.samples || 3, opts.predictMs || 120);
+    let preds = opts.predict === false ? [] : predictOpponent(state, me, opts.samples || 3, opts.predictMs || 120);
+    // Предвидение: известные плетения из плана противника добавляются в каждое предсказание
+    const known = opts.known && opts.known.length ? opts.known : null;
+    if (known) {
+      const taken = new Set(known.map((t) => t.x + ',' + t.y));
+      preds = [{ tiles: known, ability: null }].concat(preds.map((p) => ({ tiles: known.concat(p.tiles.filter((t) => !taken.has(t.x + ',' + t.y))), ability: p.ability })));
+    }
     const t0 = Date.now();
     const root = { s: ENG.clone(state), q: 0, pen: 0 };
     root.s.quiet = true;
@@ -445,7 +491,7 @@
     return notes;
   }
 
-  const api = { planTurn, evaluate, explainPlan, W };
+  const api = { planTurn, evaluate, explainPlan, chooseProphecyIndex, W };
   if (isNode) module.exports = api;
   else root.DOM_AI = api;
 })(typeof self !== 'undefined' ? self : this);
