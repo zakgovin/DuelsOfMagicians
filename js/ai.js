@@ -13,7 +13,7 @@
     shield: 0.6, mana: 0.45, cards: 0.12, crHp: 0.6, crBonus: 3, golem: 6,
     frozen: 7, chill: 4, wet: 1.5, wetCryo: 8, burn: 1.2, armor: 0.8,
     foundation: 0.6, endDecay: 0.75, mineOpen: 0.35, mineClosed: 0.8, pending: 0.85,
-    aggro: 1.0, zonePen: 0.3, hpPen: 0.5,
+    aggro: 1.0, zonePen: 0.3, hpPen: 0.5, tempo: 0.6,
   };
   // foeCls — класс противника: против Криоманта быть мокрым опасно — заморозят сразу
   function mageValue(m, foeCls) {
@@ -145,7 +145,8 @@
       } else {
         val = 0.6 * recipeValue(state, Object.assign({}, r, { beamPower: future }), me, [{ target: 1 - builder }]);
       }
-      const w = Math.pow(W.endDecay, ends);
+      // свой недостроенный узор — синица в небе: удар откладывается на ход, его могут перехватить или сломать
+      const w = Math.pow(W.endDecay, ends) * (sign > 0 ? W.tempo : 1);
       v += val * w;
     }
     // заряженные (отсроченные) узоры почти наверняка сработают
