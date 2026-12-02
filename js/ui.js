@@ -499,6 +499,7 @@
   function renderAll() { renderTurn(); renderMages(); renderZones(); renderBoard(); renderHand(); renderLog(); renderInfo(); }
 
   function renderTurn() {
+    $('#btn-grimoire').hidden = !setup.openGrimoire;
     const s = ui.state;
     let txt;
     if (s.over) txt = 'Дуэль окончена';
@@ -539,8 +540,24 @@
   const charges = (m) => m.grimoire.reduce((a, g) => a + g.charges, 0);
   // Гримуар ИИ — виден, только если включена опция «открыт»
   function grimoireList(m) {
-    if (!setup.openGrimoire) return '<div class="grim small-muted">Гримуар ИИ скрыт</div>';
-    return `<div class="grim">${m.grimoire.map((g) => `<div class="${g.charges ? '' : 'spent'}" title="${esc(cardRules(CARD_BY_ID[g.cardId]))}">${esc(CARD_BY_ID[g.cardId].name)} <b>${g.charges}/${g.max}</b></div>`).join('')}</div>`;
+    if (!setup.openGrimoire) return '<div class="grim"><div class="grim-title">📖 Гримуар ИИ скрыт</div></div>';
+    return `<div class="grim"><button class="grim-title" data-grimoire title="Открыть гримуар ИИ с описанием плетений">📖 Гримуар ИИ ▸</button>${m.grimoire.map((g) => `<div class="${g.charges ? '' : 'spent'}" title="${esc(cardRules(CARD_BY_ID[g.cardId]))}">${esc(CARD_BY_ID[g.cardId].name)} <b>${g.charges}/${g.max}</b></div>`).join('')}</div>`;
+  }
+  // Окно с гримуаром ИИ: карточки плетений, заряды, перезарядка
+  function showAiGrimoire() {
+    const s = ui.state;
+    if (!s || !setup.openGrimoire) return;
+    const m = s.players[1];
+    const cards = m.grimoire.map((g) => {
+      const c = CARD_BY_ID[g.cardId];
+      const soon = m.recharge.filter((x) => x.cardId === g.cardId).map((x) => Math.max(1, x.round - s.round));
+      const st = g.charges ? `заряды ${g.charges}/${g.max}` : `0/${g.max}`;
+      const back = soon.length ? `, ↻ через ${Math.min(...soon)}` : '';
+      return `<div class="hcard${g.charges ? '' : ' dim'}" title="${esc(cardRules(c))}"><span class="cost">${c.cost}✦</span>${tileSVG(E.rotateMask(c.conns, defaultRotation(c, 1)), c.comps, 1, false)}<div class="cname">${c.name}</div><div class="small-muted">${st}${back}</div><div class="small-muted">${cardDesc(c)}</div></div>`;
+    }).join('');
+    overlay(`<h2>📖 Гримуар ИИ (${CLASSES[m.cls].glyph} ${CLASSES[m.cls].name})</h2>
+      <p class="small-muted">Плетения, заряды и перезарядка. Связующие есть у ИИ всегда. Наведите на карточку — описание компонентов.</p>
+      <div class="grim-cards">${cards}</div>`, [['Закрыть', 'primary', null]]);
   }
   function lineHTML(i) {
     const m = ui.state.players[i];
@@ -866,7 +883,7 @@
       <h3>Одновременный ход</h3>
       <p>Оба мага планируют ход <b>одновременно и втайне</b>: можно выложить сколько угодно плетений из гримуара и применить способность школы. Плата списывается сразу; запланированное видно только вам (пунктир), «Отменить» возвращает последнее. Когда оба нажали «Завершить ход», всё срабатывает разом: сначала способности, затем плетения обоих появляются на поле, затем срабатывают замкнутые узоры. Узор «замкнул» тот, чьих новых плетений в нём больше (при равенстве — у кого инициатива; она переходит каждый ход). Если оба выложили плетение в одну клетку — <b>оба сгорают</b>.</p>
       <h3>Гримуар</h3>
-      <p>Колоды и случайного добора нет: маг заранее сплетает <b>гримуар</b> из ${RULES.threadBudget} нитей силы — до ${RULES.grimoireTypes} видов плетений своей школы и нейтральных, у каждого 1–${RULES.maxCharges} <b>заряда</b>; заряд стоит столько нитей, сколько базовая мана плетения. Весь гримуар доступен каждый ход. Выкладка тратит заряд; когда плетение выгорит, заряд вернётся через ${RULES.rechargeRounds} хода (↻ на карточке). <b>Связующие</b> (${D.LINK_IDS.map((id) => CARD_BY_ID[id].name).join(', ')}) есть всегда и без зарядов. Гримуар ИИ можно сделать открытым или скрытым (в меню); скрытый ИИ тоже не знает ваш.</p>
+      <p>Колоды и случайного добора нет: маг заранее сплетает <b>гримуар</b> из ${RULES.threadBudget} нитей силы — до ${RULES.grimoireTypes} видов плетений своей школы и нейтральных, у каждого 1–${RULES.maxCharges} <b>заряда</b>; заряд стоит столько нитей, сколько базовая мана плетения. Весь гримуар доступен каждый ход. Выкладка тратит заряд; когда плетение выгорит, заряд вернётся через ${RULES.rechargeRounds} хода (↻ на карточке). <b>Связующие</b> (${D.LINK_IDS.map((id) => CARD_BY_ID[id].name).join(', ')}) есть всегда и без зарядов. Гримуар ИИ можно сделать открытым или скрытым (в меню); скрытый ИИ тоже не знает ваш. Открытый гримуар ИИ — кнопка <b>📖 Гримуар ИИ</b> вверху или ссылка в панели ИИ.</p>
       <h3>Линия созданий</h3>
       <p>Между магом и полем — линия созданий (до ${RULES.maxCreatures}). Все заклинания, направленные в мага, сначала ловит <b>первое</b> создание: кто призван первым, тот и ловит. Создание с <b>самопожертвованием</b> (Ледяной страж, Медведь, Барьер) встаёт в начало линии. <b>Барьер</b> — неживое создание: статусов не принимает, очаровать его нельзя. Урон сверх здоровья создания проходит в мага, только если мощь луча не меньше ${RULES.overflowPower} (огненный шторм пробьёт, огненная стрела — нет). Нет созданий — весь удар в мага.</p>
       <h3>Пространство — куда летит</h3>
@@ -923,6 +940,8 @@
     $('#btn-menu').onclick = () => overlay('<h2>Меню</h2><p>Выйти из дуэли? Текущая партия будет потеряна.</p>', [
       ['Выйти', 'primary', () => { clearTimeout(ui.aiTimer); ui.aiJob = null; show('screen-menu'); }], ['Продолжить', 'ghost', null]]);
     $('#btn-help').onclick = showRules;
+    $('#btn-grimoire').onclick = showAiGrimoire;
+    $('#mage-1').addEventListener('click', (e) => { if (e.target.closest('[data-grimoire]')) showAiGrimoire(); });
     document.addEventListener('keydown', (e) => {
       if (!$('#screen-game').classList.contains('active') || !$('#overlay').classList.contains('hidden')) return;
       if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;

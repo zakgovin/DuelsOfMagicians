@@ -66,7 +66,7 @@ button:active { transform: translateY(1px); }
 .menu-actions { display: flex; gap: 10px; margin-top: 24px; flex-wrap: wrap; }
 
 /* ---------- Верхняя панель ---------- */
-.bar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: rgba(15, 13, 23, .8); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
+.bar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--bg); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
 .bar h2 { margin: 0; font-size: 18px; }
 .bar button { white-space: nowrap; }
 .bar-right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
@@ -226,6 +226,12 @@ button:active { transform: translateY(1px); }
 .grim { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 6px; }
 .grim b { color: var(--text); }
 .grim .spent { opacity: .5; }
+.grim-title { all: unset; cursor: pointer; font-size: 12px; font-weight: 700; color: var(--gold); margin-bottom: 2px; }
+.grim-title:hover { text-decoration: underline; }
+div.grim-title { cursor: default; color: var(--muted); }
+.grim-cards { display: flex; flex-wrap: wrap; gap: 8px; }
+.grim-cards .hcard { width: 108px; }
+.grim-cards .hcard .tile-svg { width: 58px; height: 58px; }
 .hcard .cost { position: absolute; top: 4px; right: 6px; font-size: 12px; font-weight: 700; color: #8fb2ff; }
 .hcard.sel { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold), 0 6px 18px rgba(255, 212, 121, .15); transform: translateY(-4px); }
 .hcard.dim { opacity: .45; }
@@ -259,6 +265,7 @@ button:active { transform: translateY(1px); }
   .crt .cg { font-size: 16px; }
   .mage-col { padding: 6px 8px; gap: 4px; }
   .mage-col .mstat.minor { display: none; }
+  .grim > div:not(.grim-title) { display: none; }
   .mage-col .mstat.compact { display: block; }
   .board { gap: 1px; padding: 2px; border-radius: 8px; }
   .zones { gap: 1px; padding: 0 2px; }
@@ -271,8 +278,8 @@ button:active { transform: translateY(1px); }
   .hand { flex: 1 1 100%; min-height: 100px; }
   .hand-actions { width: 100%; }
   .hand-actions button { flex: 1; padding: 8px 6px; }
-  .bar { flex-wrap: nowrap; padding: 8px; gap: 8px; }
-  .turn-label { font-size: 14px; }
+  .bar { flex-wrap: wrap; padding: 6px 8px; gap: 4px 8px; }
+  .turn-label { font-size: 13px; order: 3; width: 100%; }
   .hcard { width: 88px; }
   .hcard .tile-svg { width: 46px; height: 46px; }
 }
