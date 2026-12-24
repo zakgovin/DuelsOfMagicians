@@ -81,14 +81,16 @@ test('время каста ограничивает, сколько плете�
   assert.strictEqual(E.timeLeft(s, 0), TIME - 2);
 });
 
-test('мана — только доплата за дальность; нехватка платится здоровьем, не ниже 1', () => {
+test('мана — единый запас на бой: тратится на плетение и дальность, по ходам не восполняется', () => {
   const s = game();
   const p = s.players[0];
+  assert.strictEqual(p.mana, D.RULES.startMana);
+  assert(E.planPlace(s, 0, 'a_strike', 1, 4));      // 1 маны
+  end(s);
+  assert.strictEqual(p.mana, D.RULES.startMana - 1, 'прироста нет');
   p.mana = 1;
-  assert(E.planPlace(s, 0, 'link', 12, 4));          // плетение бесплатно, 10 за дальность
-  assert.strictEqual(p.hp, MAX - 9);
-  assert.strictEqual(E.placeCost(s, 0, 'a_strike', 1).total, 0, 'в своей зоне плетения маны не стоят');
-  assert.deepStrictEqual([0, 2, 3, 12].map((x) => E.zoneSurcharge(s, 0, x)), [0, 0, 1, 10]);
+  assert(E.planPlace(s, 0, 'link', 12, 4));          // 1 + 10 за дальность: 1 маной и 10 здоровьем
+  assert.strictEqual(p.hp, MAX - 10);
 });
 
 test('модификаторы: Жар — горение; противоположные гасят друг друга', () => {

@@ -16,7 +16,7 @@
 
   function mageValue(m, foeCls) {
     if (m.neutralized || m.hp <= 0) return -1000;
-    const useful = Math.max(0, RULES.maxMana - RULES.manaPerTurn);
+    const useful = RULES.manaPerTurn ? Math.max(0, RULES.maxMana - RULES.manaPerTurn) : RULES.maxMana;
     let v = m.hp + m.shield * W.shield * 0.75 + Math.min(m.mana, useful) * W.mana + Math.max(0, m.mana - useful) * 0.03;
     for (const c of m.creatures) v += c.hp * W.crHp + creatureBonus(c);
     const s = (m.creatures[0] || m).statuses;
