@@ -123,9 +123,9 @@
       const on = builder.ids.includes(card.id);
       const box = el('div', 'ccard' + (on ? ' in' : ''));
       box.innerHTML = `${tileSVG(card.comps, null, false)}<div class="cname">${card.name}</div>
-        <div class="cdesc">${cardRules(card)}<br>мана ${card.cost}, время ${card.time}, нитей ${card.cost}</div>`;
+        <div class="cdesc">${cardRules(card)}<br>время каста ${card.time}, нитей ${card.threads}</div>`;
       const btn = el('button', on ? 'ghost small' : 'primary small', on ? 'Убрать' : 'Взять');
-      const canAdd = types < RULES.grimoireTypes && threads + card.cost <= RULES.threadBudget;
+      const canAdd = types < RULES.grimoireTypes && threads + card.threads <= RULES.threadBudget;
       btn.disabled = !on && !canAdd;
       btn.onclick = () => { builder.ids = on ? builder.ids.filter((x) => x !== card.id) : builder.ids.concat(card.id); renderBuilder(); };
       box.appendChild(btn);
@@ -380,8 +380,8 @@
     const s = ui.state;
     if (!s || !setup.openGrimoire) return;
     const m = s.players[1];
-    const cards = m.grimoire.concat(D.ALWAYS).map((id) => { const c = CARD_BY_ID[id]; return `<div class="hcard" title="${esc(cardRules(c))}"><span class="cost">${c.cost}✦</span><span class="charges">⏱${c.time}</span>${tileSVG(c.comps, 1, false)}<div class="cname">${c.name}</div><div class="small-muted">${cardDesc(c)}</div></div>`; }).join('');
-    overlay(`<h2>📖 Гримуар ИИ (${CLASSES[m.cls].glyph} ${CLASSES[m.cls].name})</h2><p class="small-muted">Все плетения доступны ИИ каждый ход; ✦ — мана, ⏱ — время каста. Наведите на карточку — что делают компоненты.</p><div class="grim-cards">${cards}</div>`, [['Закрыть', 'primary', null]]);
+    const cards = m.grimoire.concat(D.ALWAYS).map((id) => { const c = CARD_BY_ID[id]; return `<div class="hcard" title="${esc(cardRules(c))}"><span class="charges">⏱${c.time}</span>${tileSVG(c.comps, 1, false)}<div class="cname">${c.name}</div><div class="small-muted">${cardDesc(c)}</div></div>`; }).join('');
+    overlay(`<h2>📖 Гримуар ИИ (${CLASSES[m.cls].glyph} ${CLASSES[m.cls].name})</h2><p class="small-muted">Все плетения доступны ИИ каждый ход; ⏱ — время каста. Наведите на карточку — что делают компоненты.</p><div class="grim-cards">${cards}</div>`, [['Закрыть', 'primary', null]]);
   }
   function lineHTML(i) {
     const m = ui.state.players[i];
@@ -485,9 +485,9 @@
       const card = CARD_BY_ID[id];
       const box = el('div', 'hcard' + (D.ALWAYS.includes(id) ? ' link' : ''));
       if (ui.sel === id && can) box.classList.add('sel');
-      if (!can || card.time > left || !E.canAfford(p, card.cost)) box.classList.add('dim');
-      box.innerHTML = `<span class="cost">${card.cost}✦</span><span class="charges">⏱${card.time}</span>${tileSVG(card.comps, 0, false)}<div class="cname">${card.name}</div><div class="small-muted">${cardDesc(card)}</div>`;
-      box.title = `${card.name}. ${cardRules(card)} Мана ${card.cost} (+ доплата за дальность), время каста ${card.time}.${k < 9 ? ` Клавиша ${k + 1}.` : ''}`;
+      if (!can || card.time > left) box.classList.add('dim');
+      box.innerHTML = `<span class="charges">⏱${card.time}</span>${tileSVG(card.comps, 0, false)}<div class="cname">${card.name}</div><div class="small-muted">${cardDesc(card)}</div>`;
+      box.title = `${card.name}. ${cardRules(card)} Время каста ${card.time}; маной платится только доплата за дальность.${k < 9 ? ` Клавиша ${k + 1}.` : ''}`;
       box.onclick = () => { if (!can) return; ui.sel = ui.sel === id ? null : id; ui.touchPending = null; renderHand(); renderHover(); };
       h.appendChild(box);
     });
@@ -554,7 +554,7 @@
     if (hm && hm.kind === 'ghost') {
       const pv = hm.pv, c = pv.cost;
       if (pv.occupied) { box.innerHTML = 'Клетка занята.'; return; }
-      const costTxt = `Мана: ${c.base}` + (c.zone ? ` + ${c.zone} за дальность` : '') + (c.blind ? ' + 2 ослепление' : '') + ` = <b>${c.total}</b>, время ⏱${pv.time} (осталось ${pv.timeLeft})`;
+      const costTxt = `Время ⏱${pv.time} (осталось ${pv.timeLeft})` + (c.total ? `, мана <b>${c.total}</b>` + (c.zone ? ` (дальность +${c.zone}${c.blind ? ', ослепление +2' : ''})` : ' (ослепление)') : ', маны не нужно');
       if (!pv.legal) { box.innerHTML = `<span class="bad">Нельзя:</span> ${pv.time > pv.timeLeft ? 'не хватает времени каста' : 'не хватает ни маны, ни здоровья'}. ${costTxt}.`; return; }
       const payTxt = pv.split.hp ? ` <span class="bad">— маны мало: ${pv.split.mana} маной и ${pv.split.hp} здоровьем</span>` : '';
       let txt = `«${hm.card.name}» — ${costTxt}${payTxt}.<br>${recipeHTML(hm.recipe)}`;
@@ -599,9 +599,9 @@
       <h3>Цель и луч</h3>
       <p>Вредное (Удар, чары без действия) летит в противника того, кто запускает; полезное (Щит, Призыв, Подпитка) — в него самого. Луч идёт по ряду от Фокуса к краю цели и гасит чужие плетения на пути — до половины мощи (с Воздухом — всю мощь). Сначала срабатывают узоры игрока с инициативой; погашенный ими Фокус чужого узора не даёт тому сработать.</p>
       <h3>Одновременный ход, время и мана</h3>
-      <p>Оба планируют втайне и одновременно. У каждого плетения есть <b>время каста</b> (⏱): за ход можно выложить плетений на ${RULES.timePerTurn} времени. Мана: старт ${RULES.startMana}, +${RULES.manaPerTurn} за ход, максимум ${RULES.maxMana}; ближние 3 колонки без доплаты, дальше +1 за колонку (до +${zc[zc.length - 1]}). Не хватает маны — недостающее платится здоровьем. Две выкладки в одну клетку сгорают.</p>
+      <p>Оба планируют втайне и одновременно. У каждого плетения есть <b>время каста</b> (⏱): за ход можно выложить плетений на ${RULES.timePerTurn} времени. Плетения в мане не стоят: мана нужна только на доплату за дальность (ближние 3 колонки бесплатно, дальше +1 за колонку, до +${zc[zc.length - 1]}) и на способность. Мана: старт ${RULES.startMana}, +${RULES.manaPerTurn} за ход, максимум ${RULES.maxMana}. Не хватает маны — недостающее платится здоровьем. Две выкладки в одну клетку сгорают.</p>
       <h3>Гримуар</h3>
-      <p>Колоды и случайности нет: маг заранее выбирает до ${RULES.grimoireTypes} видов плетений на ${RULES.threadBudget} нитей (вид стоит столько нитей, сколько его мана). Все виды доступны каждый ход, сколько угодно раз. ➤ Фокус и Нить есть всегда.</p>
+      <p>Колоды и случайности нет: маг заранее выбирает до ${RULES.grimoireTypes} видов плетений на ${RULES.threadBudget} нитей (простой вид — 1 нить, Призыв — 2). Все виды доступны каждый ход, сколько угодно раз. ➤ Фокус и Нить есть всегда.</p>
       <h3>Заклинание = действие + элемент + модификатор</h3>
       <table>${byKind('action')}</table>
       <h3>Элементы</h3><table>${byKind('element')}</table>

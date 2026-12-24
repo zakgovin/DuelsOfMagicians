@@ -27,15 +27,22 @@
     undine: ['Левиафан', '🐋'], golem: ['Титан', '⛰'], sylph: ['Джинн', '🧞'], guardian: ['Колосс', '🗽'],
     salamander: ['Ифрит', '👹'], icespirit: ['Ледяной великан', '🧌'], familiar: ['Великан', '🧌'],
   };
-  const ADJ = { heat: ['Огненный', 'Огненная'], cold: ['Ледяной', 'Ледяная'], haste: ['Быстрый', 'Быстрая'], slow: ['Стойкий', 'Стойкая'], shrink: ['Малый', 'Малая'] };
+  // Жар и Холод превращают элементаля в другое существо — со своим именем (не «огненная ундина», а паровой дух)
+  const TEMP = {
+    undine:   { heat: ['Паровой дух', 'm', '♨'], cold: ['Снежная дева', 'f', '❄'] },
+    golem:    { heat: ['Магмовый голем', 'm', '🌋'], cold: ['Ледяной голем', 'm', '🧊'] },
+    sylph:    { heat: ['Огненный вихрь', 'm', '🔥'], cold: ['Вьюга', 'f', '🌨'] },
+    guardian: { heat: ['Раскалённый страж', 'm', '🛡'], cold: ['Стылый страж', 'm', '🛡'] },
+  };
+  const ADJ = { haste: ['Быстрый', 'Быстрая'], slow: ['Стойкий', 'Стойкая'], shrink: ['Малый', 'Малая'], big: ['Великий', 'Великая'] };
   // Что модификатор делает с созданием
   const CREATURE_MODS = {
     grow: 'большое: здоровье ×2, +1 к урону, своё имя (Ифрит, Титан, Левиафан, Джинн, Колосс)',
     shrink: 'малое: половина здоровья, но не тает',
     haste: 'быстрое: действует дважды за ход',
     slow: 'стойкое: +2 здоровья, встаёт первым',
-    heat: 'огненное: +1 к урону и поджигает',
-    cold: 'ледяное: студит противника',
+    heat: 'огненное: +1 к урону и поджигает; элементаль становится другим существом — паровой дух, магмовый голем, огненный вихрь, раскалённый страж',
+    cold: 'ледяное: студит противника — снежная дева, ледяной голем, вьюга, стылый страж',
   };
   function creatureBase(r) {
     let best = null, n = 0;
@@ -52,16 +59,22 @@
     const c = { kind, name: b.name, glyph: b.glyph, atk: b.atk, statuses: {} };
     for (const k of ['wet', 'wetBonus', 'shield', 'shatter', 'sacrifice', 'burn', 'chill']) if (b[k]) c[k] = b[k];
     let hp = p + b.hp;
+    let g = b.g, temp = null;
     const adj = [];
-    if (M.heat && kind !== 'salamander') { c.atk += 1; c.burn = true; adj.push('heat'); }
-    if (M.cold && kind !== 'icespirit') { c.chill = true; adj.push('cold'); }
+    if (M.heat && kind !== 'salamander') { c.atk += 1; c.burn = true; temp = 'heat'; }
+    if (M.cold && kind !== 'icespirit') { c.chill = true; temp = temp ? null : 'cold'; } // жар и холод вместе погашены ещё в разборе
+    if (temp && TEMP[kind]) { [c.name, g, c.glyph] = TEMP[kind][temp]; }
     if (M.haste) { c.double = true; adj.push('haste'); }
     if (M.slow) { hp += 2; c.sacrifice = true; adj.push('slow'); }
-    if (M.grow) { hp *= 2; c.atk += 1; c.name = BIG[kind][0]; c.glyph = BIG[kind][1]; c.big = true; }
+    if (M.grow) {
+      hp *= 2; c.atk += 1; c.big = true;
+      // большое: своё имя (Ифрит, Титан…); у существа, уже изменённого Жаром или Холодом, — «великий»
+      if (temp && TEMP[kind]) adj.unshift('big');
+      else { c.name = BIG[kind][0]; c.glyph = BIG[kind][1]; g = 'm'; }
+    }
     if (M.shrink) { hp = Math.ceil(hp / 2); c.noFade = true; adj.push('shrink'); }
-    const g = c.big ? 'm' : b.g;
     const words = adj.map((a) => ADJ[a][g === 'f' ? 1 : 0]);
-    if (words.length) c.name = words.join(' ') + ' ' + (c.big ? c.name : c.name.charAt(0).toLowerCase() + c.name.slice(1));
+    if (words.length) c.name = words.join(' ') + ' ' + c.name.charAt(0).toLowerCase() + c.name.slice(1);
     c.name = c.name.charAt(0).toUpperCase() + c.name.slice(1);
     c.hp = c.maxHp = Math.max(1, hp);
     c.desc = creatureDesc(c);

@@ -81,12 +81,13 @@ test('время каста ограничивает, сколько плете�
   assert.strictEqual(E.timeLeft(s, 0), TIME - 2);
 });
 
-test('мана: нехватка платится здоровьем, не ниже 1; доплата за дальность', () => {
+test('мана — только доплата за дальность; нехватка платится здоровьем, не ниже 1', () => {
   const s = game();
   const p = s.players[0];
   p.mana = 1;
-  assert(E.planPlace(s, 0, 'link', 12, 4));          // 1 + 10 за дальность
-  assert.strictEqual(p.hp, MAX - 10);
+  assert(E.planPlace(s, 0, 'link', 12, 4));          // плетение бесплатно, 10 за дальность
+  assert.strictEqual(p.hp, MAX - 9);
+  assert.strictEqual(E.placeCost(s, 0, 'a_strike', 1).total, 0, 'в своей зоне плетения маны не стоят');
   assert.deepStrictEqual([0, 2, 3, 12].map((x) => E.zoneSurcharge(s, 0, x)), [0, 0, 1, 10]);
 });
 

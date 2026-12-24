@@ -8,11 +8,11 @@
     width: 13,            // клеток по горизонтали; игрок 0 — слева, игрок 1 — справа
     height: 9,            // клеток по вертикали
     maxHp: 40,
-    startMana: 4,
+    startMana: 3,
     manaPerTurn: 3,
-    maxMana: 16,
+    maxMana: 12,
     timePerTurn: 3,       // время каста на ход: сумма времени выложенных за ход плетений не больше этого
-    threadBudget: 10,     // нитей на гримуар: вид плетения стоит столько нитей, сколько его мана
+    threadBudget: 10,     // нитей на гримуар: простой вид — 1 нить, Призыв — 2
     grimoireTypes: 8,     // не больше видов в гримуаре (Фокус и Нить есть всегда и не считаются)
     fatigueStart: 12,     // после этого хода — истощение: 1, 2, 3… здоровья в начале хода
     // Доплата маной за дальность: индекс — расстояние колонки от своего края (0 — своя ближняя)
@@ -65,8 +65,9 @@
     'metal+cold': 'Ледяная сталь', 'water+slow': 'Трясина', 'stone+shrink': 'Каменное жало', 'water+haste': 'Поток',
   };
 
-  // Плетение — один компонент (атомарное). Простое — 1 мана и 1 время; Призыв — 2 и 2.
-  function c(id, name, comps, cost, time) { return { id, name, comps, cost, time }; }
+  // Плетение — один компонент (атомарное). В мане плетения не стоят (мана — только доплата за дальность и способности);
+  // threads — сколько нитей вид стоит в гримуаре, time — время каста.
+  function c(id, name, comps, threads, time) { return { id, name, comps, cost: 0, threads, time }; }
   const CARDS = [
     // ---- Всегда доступны каждому магу ----
     c('focus', 'Фокус', ['focus'], 1, 1),
@@ -109,7 +110,7 @@
   const cardAllowed = (card, cls) => !ALWAYS.includes(card.id) && (!card.classes.length || card.classes.includes(cls));
 
   // Гримуар: список видов плетений. Нити = сумма маны видов.
-  const threadCost = (ids) => ids.reduce((a, id) => a + CARD_BY_ID[id].cost, 0);
+  const threadCost = (ids) => ids.reduce((a, id) => a + CARD_BY_ID[id].threads, 0);
   function grimoireError(ids, cls) {
     if (!ids.length) return 'гримуар пуст';
     if (new Set(ids).size !== ids.length) return 'вид повторяется';
