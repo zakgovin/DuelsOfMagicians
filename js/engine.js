@@ -11,15 +11,75 @@
   const NEGATIVE = ['wet', 'burn', 'chill', 'stun', 'blind', 'slow'];
   const OPPOSITES = [['heat', 'cold'], ['haste', 'slow'], ['grow', 'shrink']];
 
-  // Создания. sacrifice — встаёт в начало линии и ловит удары первым.
-  const CREATURES = {
-    familiar:   { name: 'Фамильяр', glyph: '🦉', bonusHp: 0, ability: 'только защищает' },
-    salamander: { name: 'Саламандра', glyph: '🦎', bonusHp: 0, ability: '1 урона противнику в начале хода' },
-    undine:     { name: 'Ундина', glyph: '🧜', bonusHp: 0, ability: 'в начале хода мочит противника' },
-    golem:      { name: 'Голем', glyph: '🗿', bonusHp: 4, ability: '+4 здоровья; в начале хода +1 к щиту хозяина и 1 урона противнику; стоя первым, рассыпается от холода и удара мощью 8+' },
-    sylph:      { name: 'Сильф', glyph: '🌪', bonusHp: 0, ability: '1 урона противнику (2 — мокрому) в начале хода' },
-    iceguard:   { name: 'Ледяной страж', glyph: '🧊', bonusHp: 3, sacrifice: true, ability: 'встаёт первым; +3 здоровья; в начале хода — озноб противнику без холода' },
+  // Создания. Кто придёт — решает элемент узора Призыва (самый частый), без элемента — Жар или Холод;
+  // модификаторы меняют существо от базового. hp — бонус к здоровью (здоровье = мощь + hp), atk — урон в начале хода.
+  const CREATURE_BASES = {
+    undine:     { name: 'Ундина', g: 'f', glyph: '🧜', hp: 0, atk: 0, wet: true, by: 'вода', desc: 'мочит противника' },
+    golem:      { name: 'Голем', g: 'm', glyph: '🗿', hp: 4, atk: 1, shield: 1, shatter: true, by: 'камень', desc: '+1 к щиту хозяина и 1 урона; стоя первым, рассыпается от холода и удара мощью 8+' },
+    sylph:      { name: 'Сильф', g: 'm', glyph: '🌪', hp: 0, atk: 1, wetBonus: true, by: 'воздух', desc: '1 урона (2 — мокрому)' },
+    guardian:   { name: 'Железный страж', g: 'm', glyph: '🛡', hp: 3, atk: 0, sacrifice: true, by: 'металл', desc: 'встаёт первым и держит удары' },
+    salamander: { name: 'Саламандра', g: 'f', glyph: '🦎', hp: 0, atk: 1, burn: true, by: 'Жар (без элемента)', desc: '1 урона и горение' },
+    icespirit:  { name: 'Ледяной дух', g: 'm', glyph: '🧊', hp: 3, atk: 0, chill: true, sacrifice: true, by: 'Холод (без элемента)', desc: 'встаёт первым, озноб противнику' },
+    familiar:   { name: 'Фамильяр', g: 'm', glyph: '🦉', hp: 0, atk: 0, by: 'ничего', desc: 'только защищает' },
   };
+  // Рост превращает создание в большое — со своим именем
+  const BIG = {
+    undine: ['Левиафан', '🐋'], golem: ['Титан', '⛰'], sylph: ['Джинн', '🧞'], guardian: ['Колосс', '🗽'],
+    salamander: ['Ифрит', '👹'], icespirit: ['Ледяной великан', '🧌'], familiar: ['Великан', '🧌'],
+  };
+  const ADJ = { heat: ['Огненный', 'Огненная'], cold: ['Ледяной', 'Ледяная'], haste: ['Быстрый', 'Быстрая'], slow: ['Стойкий', 'Стойкая'], shrink: ['Малый', 'Малая'] };
+  // Что модификатор делает с созданием
+  const CREATURE_MODS = {
+    grow: 'большое: здоровье ×2, +1 к урону, своё имя (Ифрит, Титан, Левиафан, Джинн, Колосс)',
+    shrink: 'малое: половина здоровья, но не тает',
+    haste: 'быстрое: действует дважды за ход',
+    slow: 'стойкое: +2 здоровья, встаёт первым',
+    heat: 'огненное: +1 к урону и поджигает',
+    cold: 'ледяное: студит противника',
+  };
+  function creatureBase(r) {
+    let best = null, n = 0;
+    const BY = { water: 'undine', stone: 'golem', air: 'sylph', metal: 'guardian' };
+    for (const e of r.elemIds) if (r.elements[e] > n) { best = BY[e]; n = r.elements[e]; }
+    if (best) return best;
+    if (r.mods.heat) return 'salamander';
+    if (r.mods.cold) return 'icespirit';
+    return 'familiar';
+  }
+  // Создание по узору Призыва мощью p
+  function makeCreature(r, p) {
+    const kind = creatureBase(r), b = CREATURE_BASES[kind], M = r.mods;
+    const c = { kind, name: b.name, glyph: b.glyph, atk: b.atk, statuses: {} };
+    for (const k of ['wet', 'wetBonus', 'shield', 'shatter', 'sacrifice', 'burn', 'chill']) if (b[k]) c[k] = b[k];
+    let hp = p + b.hp;
+    const adj = [];
+    if (M.heat && kind !== 'salamander') { c.atk += 1; c.burn = true; adj.push('heat'); }
+    if (M.cold && kind !== 'icespirit') { c.chill = true; adj.push('cold'); }
+    if (M.haste) { c.double = true; adj.push('haste'); }
+    if (M.slow) { hp += 2; c.sacrifice = true; adj.push('slow'); }
+    if (M.grow) { hp *= 2; c.atk += 1; c.name = BIG[kind][0]; c.glyph = BIG[kind][1]; c.big = true; }
+    if (M.shrink) { hp = Math.ceil(hp / 2); c.noFade = true; adj.push('shrink'); }
+    const g = c.big ? 'm' : b.g;
+    const words = adj.map((a) => ADJ[a][g === 'f' ? 1 : 0]);
+    if (words.length) c.name = words.join(' ') + ' ' + (c.big ? c.name : c.name.charAt(0).toLowerCase() + c.name.slice(1));
+    c.name = c.name.charAt(0).toUpperCase() + c.name.slice(1);
+    c.hp = c.maxHp = Math.max(1, hp);
+    c.desc = creatureDesc(c);
+    return c;
+  }
+  function creatureDesc(c) {
+    const d = [];
+    if (c.atk) d.push(`${c.atk} урона${c.wetBonus ? ' (+1 мокрому)' : ''} в начале хода${c.double ? ' дважды' : ''}`);
+    if (c.burn) d.push('поджигает');
+    if (c.chill) d.push('студит');
+    if (c.wet) d.push('мочит противника');
+    if (c.shield) d.push(`+${c.shield} к щиту хозяина`);
+    if (c.sacrifice) d.push('встаёт первым');
+    if (c.shatter) d.push('рассыпается от холода и мощи 8+');
+    d.push(c.noFade ? 'не тает' : 'тает на 1 за ход');
+    return d.join('; ');
+  }
+
   const STATUS_NAMES = {
     wet: 'Мокрый', burn: 'Горение', chill: 'Озноб', frozen: 'Заморожен', stun: 'Оглушён',
     blind: 'Ослеплён', slow: 'Скованность', armor: 'Броня', statue: 'Ледяная статуя',
@@ -257,18 +317,9 @@
     if (r.kind === 'fizzle') return 'Рассеивание';
     const el = elementName(r);
     const base = { strike: 'Удар', ward: 'Щит', summon: 'Призыв', channel: 'Подпитка' }[r.action] || 'Чары';
-    if (r.action === 'summon') return 'Призыв: ' + CREATURES[creatureOf(r)].name;
+    if (r.action === 'summon') return 'Призыв: ' + makeCreature(r, r.P).name;
     return el ? `${base}: ${el}` : base;
   }
-  function creatureOf(r) {
-    if (r.mods.heat) return 'salamander';
-    if (r.mods.cold) return 'iceguard';
-    if (r.elements.stone) return 'golem';
-    if (r.elements.water) return 'undine';
-    if (r.elements.air) return 'sylph';
-    return 'familiar';
-  }
-
   // ---------- Эффекты ----------
   const bearerOf = (m) => m.creatures[0] || m;
   const who = (m, b) => (b === m ? m.name : `${b.name} (${m.name})`);
@@ -303,7 +354,6 @@
   // Лестница холода: озноб → заморожен → статуя (статуя — только от мощного холода); strong — сразу заморозка
   function applyCold(state, mi, b, strong, p, out) {
     const m = state.players[mi], s = b.statuses;
-    if (b !== m && CREATURES[b.kind].construct) return;
     if (s.frozen) {
       if (b !== m) { out.push(`${b.name} обращается в лёд и рассыпается`); m.creatures = m.creatures.filter((c) => c !== b); }
       else if (p >= RULES.statuePower) { m.statuses = { statue: 1 }; m.neutralized = true; out.push('обращён в ледяную статую!'); }
@@ -319,7 +369,7 @@
     const E = r.elements, M = r.mods;
     // Голем впереди рассыпается от холода и мощного удара
     const front = m.creatures[0];
-    if (front && front.kind === 'golem' && (M.cold || p >= RULES.overflowPower)) { out.push(`${front.name} рассыпается`); m.creatures.shift(); }
+    if (front && front.shatter && (M.cold || p >= RULES.overflowPower)) { out.push(`${front.name} рассыпается`); m.creatures.shift(); }
     const b = bearerOf(m), s = b.statuses;
     const riders = r.S >= RULES.minStatusSize;
     const tag = (t) => out.push(b === m ? t : `${b.name}: ${t}`);
@@ -355,12 +405,10 @@
   }
   function applySummon(state, r, mi, p, out) {
     const m = state.players[mi];
-    const kind = creatureOf(r), def = CREATURES[kind];
-    const hp = p + def.bonusHp;
-    const c = { kind, name: def.name, glyph: def.glyph, hp, maxHp: hp, statuses: {} };
+    const c = makeCreature(r, p);
     if (m.creatures.length >= RULES.maxCreatures) { const gone = m.creatures.shift(); out.push(`${gone.name} уходит из линии`); }
-    if (def.sacrifice) m.creatures.unshift(c); else m.creatures.push(c);
-    out.push(`появляется ${def.name} (${hp} здоровья)${def.sacrifice ? ', встаёт первым' : ''}`);
+    if (c.sacrifice) m.creatures.unshift(c); else m.creatures.push(c);
+    out.push(`появляется ${c.name} (${c.hp} здоровья)${c.sacrifice ? ', встаёт первым' : ''}`);
   }
   function applyChannel(state, r, mi, p, out) {
     const m = state.players[mi], before = m.mana;
@@ -549,19 +597,22 @@
       for (const k of ['wet', 'burn', 'chill', 'blind', 'armor', 'slow']) if (b.statuses[k]) { b.statuses[k]--; if (!b.statuses[k]) delete b.statuses[k]; }
     }
     // элементали тают: −1 здоровья в начале каждого хода
-    for (const c of m.creatures) c.hp -= 1;
+    for (const c of m.creatures) if (!c.noFade) c.hp -= 1;
     m.creatures = m.creatures.filter((c) => { if (c.hp <= 0) { out.push(`${c.name} истаял`); return false; } return true; });
     for (const c of m.creatures.slice()) {
       if (c.statuses.frozen === 1) delete c.statuses.frozen;
       if (c.statuses.frozen || c.statuses.stun) { if (c.statuses.frozen) c.statuses.frozen = 1; delete c.statuses.stun; out.push(`${c.name} скован`); continue; }
-      const ob = bearerOf(o);
-      const hit = (dmg, label) => { const o2 = []; dealDamage(state, opp(pi), dmg, { power: dmg }, o2); out.push(`${c.name} ${label || 'атакует'}: ${o2.join(', ')}`); };
-      switch (c.kind) {
-        case 'salamander': hit(1); break;
-        case 'sylph': hit(ob.statuses.wet ? 2 : 1); break;
-        case 'golem': m.shield += 1; hit(1, 'щит +1, камень'); break;
-        case 'undine': if (!ob.statuses.wet) { addStatus(ob, 'wet', RULES.wetDuration); out.push(`${c.name} мочит ${who(o, ob)}`); } break;
-        case 'iceguard': if (!ob.statuses.chill && !ob.statuses.frozen && !ob.statuses.wet) { addStatus(ob, 'chill', RULES.chillDuration); out.push(`${c.name} студит ${who(o, ob)}`); } break;
+      const hit = (dmg) => { const o2 = []; dealDamage(state, opp(pi), dmg, { power: dmg }, o2); out.push(`${c.name} атакует: ${o2.join(', ')}`); };
+      for (let k = 0; k < (c.double ? 2 : 1); k++) {
+        const tb = bearerOf(o);
+        if (c.shield) { m.shield += c.shield; out.push(`${c.name}: щит +${c.shield}`); }
+        if (c.wet && !tb.statuses.wet) { addStatus(tb, 'wet', RULES.wetDuration); delete tb.statuses.burn; out.push(`${c.name} мочит ${who(o, tb)}`); }
+        if (c.chill && !tb.statuses.chill && !tb.statuses.frozen) { addStatus(tb, 'chill', RULES.chillDuration); out.push(`${c.name} студит ${who(o, tb)}`); }
+        if (c.atk) {
+          hit(c.atk + (c.wetBonus && tb.statuses.wet ? 1 : 0));
+          const nb = bearerOf(o);
+          if (c.burn && !nb.statuses.wet && !(nb === o && o.statuses.armor)) addStatus(nb, 'burn', RULES.burnDuration);
+        }
       }
     }
     if (out.length) log(state, `${m.name}, начало хода: ${out.join('; ')}.`, 'tick');
@@ -610,7 +661,7 @@
   }
 
   const api = {
-    CREATURES, STATUS_NAMES, NEGATIVE,
+    CREATURE_BASES, BIG, CREATURE_MODS, makeCreature, STATUS_NAMES, NEGATIVE,
     createGame, planMoves, planPlace, planUndo, planAbility, planReady, resolveRound, canPlan, canUseAbility, abilityOf,
     available, timeBudget, timeUsed, timeLeft, placeCost, zoneSurcharge, colDistance, canAfford, paySplit,
     groupAt, activeGroups, analyze, forecast, ownerOf, previewPlacement, pathBudget,

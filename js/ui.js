@@ -388,7 +388,7 @@
     let h = '<div class="lname">Линия созданий</div>';
     if (!m.creatures.length) return h + '<div class="crt-empty">пусто — удары идут прямо в мага</div>';
     m.creatures.forEach((c, k) => {
-      h += `<div class="crt${k === 0 ? ' first' : ''}" title="${esc(c.name)}: ${esc(E.CREATURES[c.kind].ability)}. Тает на 1 здоровья каждый ход.">
+      h += `<div class="crt${k === 0 ? ' first' : ''}" title="${esc(c.name)}: ${esc(c.desc || '')}.">
         <span class="cg">${c.glyph}</span><span>${esc(c.name)}${k === 0 ? ' ①' : ''}</span>
         <div class="barv hp"><i style="width:${Math.max(0, c.hp) / c.maxHp * 100}%"></i></div><b>${c.hp}/${c.maxHp}</b>
         <div class="statuses">${statusChips(c)}</div></div>`;
@@ -500,7 +500,7 @@
     const ab = E.abilityOf(p);
     btn.hidden = !ab;
     if (ab) {
-      btn.textContent = plan.ability ? `✓ ${ab.name}` : `${CLASSES[p.cls].glyph} ${ab.name} (${ab.cost}✦)`;
+      btn.textContent = plan.ability ? `✓ ${ab.name}` : `${ab.glyph || ''} ${ab.name} (${ab.cost}✦)`.trim();
       btn.title = `${ab.name} (${ab.cost} маны, раз за ход, срабатывает в конце хода первой): ${ab.desc}`;
       btn.disabled = !(can && E.canUseAbility(s, 0));
       btn.classList.toggle('on', !!plan.ability);
@@ -608,8 +608,10 @@
       <h3>Модификаторы (параметр и направление)</h3><table>${byKind('modifier')}</table>
       <p>Противоположные модификаторы (Жар↔Холод, Ускорение↔Замедление, Рост↔Сжатие) гасят друг друга. Эффекты складываются; у узнаваемых сочетаний есть имена: ${named}. Два разных действия — узор нестабилен и взрывается.</p>
       <h3>Линия созданий и щит</h3>
-      <p>Между магом и полем — линия созданий (до ${RULES.maxCreatures}). Удар в мага ловит первое создание; урон сверх его здоровья проходит в мага, только если мощь ${RULES.overflowPower}+ или есть ⚡ Ускорение. Создания тают на 1 здоровья каждый ход. Щит в начале хода теряет половину.</p>
-      <table>${Object.values(E.CREATURES).map((c) => `<tr><td>${c.glyph} ${c.name}</td><td>${c.ability}</td></tr>`).join('')}</table>
+      <p>Между магом и полем — линия созданий (до ${RULES.maxCreatures}). Удар в мага ловит первое создание; урон сверх его здоровья проходит в мага, только если мощь ${RULES.overflowPower}+ или есть ⚡ Ускорение. Создания тают на 1 здоровья каждый ход (малые — нет). Щит в начале хода теряет половину.</p>
+      <p><b>Призыв</b> = ♞ Призыв + элемент (кто придёт) + модификаторы (каким он будет). Без элемента — Жар или Холод задают огненного или ледяного духа. Здоровье = мощь узора + бонус вида. Пример: Призыв + Жар + Рост — <b>Ифрит</b>.</p>
+      <table>${Object.values(E.CREATURE_BASES).map((c) => `<tr><td>${c.glyph} ${c.name}</td><td>${c.by}; ${c.hp ? `+${c.hp} здоровья; ` : ''}${c.desc}</td></tr>`).join('')}</table>
+      <table>${Object.entries(E.CREATURE_MODS).map(([k, v]) => `<tr><td>${COMPONENTS[k].glyph} ${COMPONENTS[k].name}</td><td>${v}</td></tr>`).join('')}</table>
       <h3>Конец</h3>
       <p>Победа — здоровье противника 0 или ледяная статуя. После ${RULES.fatigueStart}-го хода — истощение: оба теряют 1, 2, 3… здоровья. Пали оба в один ход — побеждает тот, у кого осталось больше здоровья.</p>
       <h3>Управление</h3>

@@ -31,7 +31,7 @@ function plan(s, pi, cardId, x, y) {
 function end(s) { for (const pi of [0, 1]) if (!s.plans[pi].ready) E.planReady(s, pi); }
 const hp = (s, i) => s.players[i].hp;
 const lastSpell = (s) => (s.log.filter((l) => l.kind === 'spell').pop() || {}).text || '';
-const creature = (kind, hpv) => ({ kind, name: E.CREATURES[kind].name, glyph: '', hp: hpv, maxHp: hpv, statuses: {} });
+const creature = (kind, hpv) => ({ kind, name: E.CREATURE_BASES[kind].name, glyph: '', hp: hpv, maxHp: hpv, atk: 0, noFade: true, statuses: {} });
 
 console.log('Engine v2');
 
@@ -73,13 +73,12 @@ test('время каста ограничивает, сколько плете�
   const s = game();
   s.players[0].mana = 99;
   assert.strictEqual(E.timeLeft(s, 0), TIME);
-  assert(E.planPlace(s, 0, 'x_firestrike', 0, 0));   // время 2
+  assert(E.planPlace(s, 0, 'a_summon', 0, 0));       // время 2
   assert(E.planPlace(s, 0, 'a_strike', 0, 2));       // 1
-  assert(E.planPlace(s, 0, 'focus', 0, 4));          // 1
-  assert.strictEqual(E.timeLeft(s, 0), 0);
-  assert(!E.planPlace(s, 0, 'link', 0, 6), 'время кончилось');
+  assert.strictEqual(E.timeLeft(s, 0), TIME - 3);
+  if (TIME === 3) assert(!E.planPlace(s, 0, 'link', 0, 6), 'время кончилось');
   assert(E.planUndo(s, 0));
-  assert.strictEqual(E.timeLeft(s, 0), 1);
+  assert.strictEqual(E.timeLeft(s, 0), TIME - 2);
 });
 
 test('мана: нехватка платится здоровьем, не ниже 1; доплата за дальность', () => {
@@ -93,7 +92,7 @@ test('мана: нехватка платится здоровьем, не ни�
 
 test('модификаторы: Жар — горение; противоположные гасят друг друга', () => {
   const s = game();
-  plan(s, 0, 'x_firestrike', 1, 4); plan(s, 0, 'focus', 2, 4);
+  plan(s, 0, 'a_strike', 0, 4); plan(s, 0, 'm_heat', 1, 4); plan(s, 0, 'focus', 2, 4);
   end(s);
   assert(s.players[1].statuses.burn, lastSpell(s));
   const T = (id, x) => ({ id: 100 + x, cardId: id, owner: 0, x, y: 0 });
@@ -104,7 +103,7 @@ test('модификаторы: Жар — горение; противопол�
 
 test('Ледяная глыба (вода + холод) сразу замораживает; заморожен — пропускает ход', () => {
   const s = game();
-  plan(s, 0, 'a_strike', 1, 4); plan(s, 0, 'x_icebolt', 2, 4); plan(s, 0, 'focus', 3, 4);
+  plan(s, 0, 'a_strike', 0, 4); plan(s, 0, 'e_water', 1, 4); plan(s, 0, 'm_cold', 2, 4); plan(s, 0, 'focus', 3, 4);
   end(s);
   assert(/Ледяная глыба/.test(lastSpell(s)), lastSpell(s));
   assert(s.players[1].statuses.frozen, lastSpell(s));
@@ -114,18 +113,18 @@ test('Ледяная глыба (вода + холод) сразу замора�
 test('Молния по мокрому — вдвое и оглушение', () => {
   const s = game();
   s.players[1].statuses.wet = 3;
-  plan(s, 0, 'a_strike', 1, 4); plan(s, 0, 'x_lightning', 2, 4); plan(s, 0, 'focus', 3, 4);
+  plan(s, 0, 'a_strike', 0, 4); plan(s, 0, 'e_air', 1, 4); plan(s, 0, 'm_haste', 2, 4); plan(s, 0, 'focus', 3, 4);
   end(s);
-  assert.strictEqual(hp(s, 1), MAX - 8, lastSpell(s));   // мощь 4 → ×2
+  assert.strictEqual(hp(s, 1), MAX - 12, lastSpell(s));   // мощь 6 → ×2
   assert(s.plans[1].skip, 'оглушён');
 });
 
 test('Камень — мимо щита; Рост — +2 к мощи', () => {
   const s = game();
   s.players[1].shield = 10;
-  plan(s, 0, 'x_stonefist', 1, 4); plan(s, 0, 'focus', 2, 4);
+  plan(s, 0, 'a_strike', 0, 4); plan(s, 0, 'e_stone', 1, 4); plan(s, 0, 'focus', 2, 4);
   end(s);
-  assert.strictEqual(hp(s, 1), MAX - 4, lastSpell(s));   // 2 + 2 за камень
+  assert.strictEqual(hp(s, 1), MAX - 6, lastSpell(s));   // мощь 4 + 2 за камень
   assert.strictEqual(s.players[1].shield, 5, 'щит не тронут, к началу хода — половина');
   const T = (id, x) => ({ id: 100 + x, cardId: id, owner: 0, x, y: 0 });
   assert.strictEqual(E.analyze(s, [T('a_strike', 0), T('m_grow', 1), T('focus', 2)], 0).P, 4 + 2);
@@ -144,12 +143,32 @@ test('линия созданий: слабый удар гаснет на со�
   assert.strictEqual(hp(t, 1), MAX - 3, lastSpell(t));   // 4 урона: 1 созданию, 3 магу
 });
 
-test('Призыв: создание по стихии; ледяной страж встаёт первым', () => {
+test('Призыв: элемент решает, кто придёт; Холод без элемента — ледяной дух, встаёт первым', () => {
   const s = game();
   s.players[0].creatures = [creature('familiar', 3)];
-  plan(s, 0, 's_iceguard', 1, 4); plan(s, 0, 'focus', 2, 4);
+  plan(s, 0, 'a_summon', 0, 4); plan(s, 0, 'm_cold', 1, 4); plan(s, 0, 'focus', 2, 4);
   end(s);
-  assert.strictEqual(s.players[0].creatures[0].kind, 'iceguard', lastSpell(s));
+  assert.strictEqual(s.players[0].creatures[0].kind, 'icespirit', lastSpell(s));
+  const t = game();
+  plan(t, 0, 'a_summon', 0, 4); plan(t, 0, 'e_water', 1, 4); plan(t, 0, 'focus', 2, 4);
+  end(t);
+  assert.strictEqual(t.players[0].creatures[0].name, 'Ундина', lastSpell(t));
+});
+
+test('Призыв + Жар + Рост — Ифрит; модификаторы меняют создание от базового', () => {
+  const s = game();
+  plan(s, 0, 'a_summon', 0, 4); plan(s, 0, 'm_heat', 1, 4); plan(s, 0, 'm_grow', 2, 4); plan(s, 0, 'focus', 3, 4);
+  end(s);
+  const c = s.players[0].creatures[0];
+  assert.strictEqual(c.name, 'Ифрит', lastSpell(s));
+  assert.strictEqual(c.maxHp, (D.RULES.power(4) + 2) * 2);   // мощь 8, рост — ×2
+  assert.strictEqual(c.atk, 2);
+  const t = game();
+  plan(t, 0, 'a_summon', 0, 4); plan(t, 0, 'e_stone', 1, 4); plan(t, 0, 'm_haste', 2, 4); plan(t, 0, 'focus', 3, 4);
+  end(t);
+  const g = t.players[0].creatures[0];
+  assert.strictEqual(g.name, 'Быстрый голем', lastSpell(t));
+  assert(g.double);
 });
 
 test('луч гасит чужие плетения на пути; погашенный Фокус не даёт узору сработать', () => {

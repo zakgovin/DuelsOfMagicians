@@ -7,19 +7,19 @@
   const RULES = {
     width: 13,            // клеток по горизонтали; игрок 0 — слева, игрок 1 — справа
     height: 9,            // клеток по вертикали
-    maxHp: 30,
-    startMana: 6,
-    manaPerTurn: 4,
+    maxHp: 40,
+    startMana: 4,
+    manaPerTurn: 3,
     maxMana: 16,
-    timePerTurn: 4,       // время каста на ход: сумма времени выложенных за ход плетений не больше этого
-    threadBudget: 20,     // нитей на гримуар: вид плетения стоит столько нитей, сколько его мана
-    grimoireTypes: 12,    // не больше видов в гримуаре (Фокус и Нить есть всегда и не считаются)
+    timePerTurn: 3,       // время каста на ход: сумма времени выложенных за ход плетений не больше этого
+    threadBudget: 10,     // нитей на гримуар: вид плетения стоит столько нитей, сколько его мана
+    grimoireTypes: 8,     // не больше видов в гримуаре (Фокус и Нить есть всегда и не считаются)
     fatigueStart: 12,     // после этого хода — истощение: 1, 2, 3… здоровья в начале хода
     // Доплата маной за дальность: индекс — расстояние колонки от своего края (0 — своя ближняя)
     zoneCost: [0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
     maxCreatures: 3,
     overflowPower: 8,     // луч такой мощи пробивает создание, остаток урона идёт в мага
-    statuePower: 8,       // лёд такой мощи обращает замороженного мага в статую
+    statuePower: 10,      // лёд такой мощи обращает замороженного мага в статую
     strikeMul: 1.5,       // урон Удара = мощь × это число (вверх)
     extinguishShare: 0.5, // луч гасит до (мощь × это число) чужих плетений на пути
     wetDuration: 3,
@@ -42,7 +42,7 @@
   const COMPONENTS = {
     strike:  { kind: 'action', name: 'Удар', glyph: '⚔', desc: 'урон = мощь × 1,5; летит в противника' },
     ward:    { kind: 'action', name: 'Щит', glyph: '⛨', desc: 'щит = мощь (+1 за каждый элемент и модификатор; камень ×1,5); на себя' },
-    summon:  { kind: 'action', name: 'Призыв', glyph: '♞', desc: 'создание (здоровье = мощь + бонус вида) встаёт в линию перед магом и ловит удары; тает на 1 здоровья каждый ход; на себя' },
+    summon:  { kind: 'action', name: 'Призыв', glyph: '♞', desc: 'создание встаёт в линию перед магом и ловит удары; кто это — решает элемент (или Жар/Холод), модификаторы меняют его; тает на 1 здоровья каждый ход; на себя' },
     channel: { kind: 'action', name: 'Подпитка', glyph: '✺', desc: 'маг восстанавливает мощь + 2 маны; на себя' },
     water:   { kind: 'element', name: 'Вода', glyph: '💧', desc: 'мокрый: молния бьёт вдвое, холод сразу замораживает, жар даёт пар' },
     stone:   { kind: 'element', name: 'Камень', glyph: '🪨', desc: '+2 урона, сквозь щит' },
@@ -65,18 +65,16 @@
     'metal+cold': 'Ледяная сталь', 'water+slow': 'Трясина', 'stone+shrink': 'Каменное жало', 'water+haste': 'Поток',
   };
 
-  // Плетение: компоненты, мана, время каста. Простое — 1 мана и 1 время; двухкомпонентное — 2 и 2.
-  function c(id, name, comps, cost, time, extra) {
-    return Object.assign({ id, name, comps, cost, time }, extra || {});
-  }
+  // Плетение — один компонент (атомарное). Простое — 1 мана и 1 время; Призыв — 2 и 2.
+  function c(id, name, comps, cost, time) { return { id, name, comps, cost, time }; }
   const CARDS = [
     // ---- Всегда доступны каждому магу ----
     c('focus', 'Фокус', ['focus'], 1, 1),
     c('link', 'Нить', [], 1, 1),
-    // ---- Нейтральные ----
+    // ---- Действия ----
     c('a_strike', 'Удар', ['strike'], 1, 1),
     c('a_ward', 'Щит', ['ward'], 1, 1),
-    c('a_summon', 'Зов', ['summon'], 2, 2),
+    c('a_summon', 'Призыв', ['summon'], 2, 2),
     c('a_channel', 'Подпитка', ['channel'], 1, 1),
     // ---- Элементы ----
     c('e_water', 'Вода', ['water'], 1, 1),
@@ -90,26 +88,6 @@
     c('m_slow', 'Замедление', ['slow'], 1, 1),
     c('m_grow', 'Рост', ['grow'], 1, 1),
     c('m_shrink', 'Сжатие', ['shrink'], 1, 1),
-    // ---- Сочетания: два компонента в одном плетении (дороже, но экономят клетку) ----
-    c('x_icebolt', 'Ледяная глыба', ['water', 'cold'], 2, 2),
-    c('x_steam', 'Пар', ['water', 'heat'], 2, 2),
-    c('x_magma', 'Магма', ['stone', 'heat'], 2, 2),
-    c('x_flame', 'Пламя', ['air', 'heat'], 2, 2),
-    c('x_lightning', 'Молния', ['air', 'haste'], 2, 2),
-    c('x_blade', 'Клинок', ['metal', 'haste'], 2, 2),
-    c('x_firestrike', 'Огненный удар', ['strike', 'heat'], 2, 2),
-    c('x_froststrike', 'Ледяной удар', ['strike', 'cold'], 2, 2),
-    c('x_stonefist', 'Каменный кулак', ['strike', 'stone'], 2, 2),
-    c('x_stoneskin', 'Каменная кожа', ['ward', 'stone'], 2, 2),
-    c('x_plate', 'Латы', ['ward', 'metal'], 2, 2),
-    c('f_fire', 'Огненное жало', ['focus', 'heat'], 2, 2),
-    c('f_ice', 'Ледяное копьё', ['focus', 'cold'], 2, 2),
-    // ---- Элементали: Призыв с элементом, тяжёлые (время 3) ----
-    c('s_salamander', 'Зов саламандры', ['summon', 'heat'], 3, 3),
-    c('s_undine', 'Зов ундины', ['summon', 'water'], 3, 3),
-    c('s_golem', 'Зов голема', ['summon', 'stone'], 3, 3),
-    c('s_sylph', 'Зов сильфа', ['summon', 'air'], 3, 3),
-    c('s_iceguard', 'Зов стража', ['summon', 'cold'], 3, 3),
   ];
   const CARD_BY_ID = Object.fromEntries(CARDS.map((x) => [x.id, x]));
   // Фокус и Нить есть у каждого мага всегда, вне гримуара
@@ -119,8 +97,8 @@
   const CLASSES = {
     elemental: {
       name: 'Элементалист', school: 'Школа Стихий', archetype: 'Агро', glyph: '🔥',
-      desc: 'вода, камень, воздух, металл и все модификаторы, элементали; лечения нет',
-      ability: { id: 'downpour', name: 'Ливень', cost: 3, desc: 'оба мага мокрые (молния по мокрому — вдвое, холод — сразу заморозка, жар — пар); если противник уже был мокрым — ещё 2 урона' },
+      desc: 'вода, камень, воздух, металл и все модификаторы, призыв элементалей; лечения нет',
+      ability: { id: 'downpour', name: 'Ливень', glyph: '🌧', cost: 3, desc: 'оба мага мокрые (молния по мокрому — вдвое, холод — сразу заморозка, жар — пар); если противник уже был мокрым — ещё 2 урона' },
     },
   };
   const CARD_CLASSES = { elemental: CARDS.filter((x) => !ALWAYS.includes(x.id)).map((x) => x.id) };
@@ -146,12 +124,12 @@
 
   // Готовые гримуары Элементалиста
   const PRESET_GRIMOIRES = {
-    'elemental:aggro': { cls: 'elemental', archetype: 'Агро', desc: 'огонь и молния, саламандра — быстрые удары',
-      ids: ['a_strike', 'x_firestrike', 'x_lightning', 'f_fire', 'm_heat', 'm_haste', 'e_air', 'x_flame', 's_salamander', 'm_grow'] },
-    'elemental:balance': { cls: 'elemental', archetype: 'Баланс', desc: 'намочить и ударить молнией или заморозить; голем и каменная кожа',
-      ids: ['a_strike', 'e_water', 'x_lightning', 'x_icebolt', 'x_stoneskin', 's_golem', 'm_cold', 'e_stone', 'a_ward', 'm_grow'] },
-    'elemental:control': { cls: 'elemental', archetype: 'Контроль', desc: 'холод и замедление, ледяной страж, большие узоры',
-      ids: ['a_strike', 'x_froststrike', 'f_ice', 'e_water', 'm_slow', 'm_cold', 'm_grow', 'x_plate', 's_iceguard', 'a_channel'] },
+    'elemental:aggro': { cls: 'elemental', archetype: 'Агро', desc: 'жар, ускорение и рост — быстрые сильные удары; ифрит',
+      ids: ['a_strike', 'm_heat', 'm_haste', 'm_grow', 'e_air', 'e_stone', 'a_summon', 'm_shrink'] },
+    'elemental:balance': { cls: 'elemental', archetype: 'Баланс', desc: 'намочить и ударить молнией или заморозить; щиты и големы',
+      ids: ['a_strike', 'a_ward', 'e_water', 'e_air', 'm_haste', 'm_cold', 'e_stone', 'a_summon'] },
+    'elemental:control': { cls: 'elemental', archetype: 'Контроль', desc: 'холод и замедление, броня, большие узоры',
+      ids: ['a_strike', 'a_ward', 'm_cold', 'm_slow', 'e_water', 'e_metal', 'm_grow', 'a_channel'] },
   };
   for (const [k, g] of Object.entries(PRESET_GRIMOIRES)) {
     g.key = k;

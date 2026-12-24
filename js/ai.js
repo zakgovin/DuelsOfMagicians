@@ -13,13 +13,12 @@
     shield: 0.6, mana: 0.45, crHp: 0.6, golem: 5, frozen: 7, stun: 5, chill: 3, wet: 1.5, wetVsElem: 4,
     burn: 1.2, armor: 0.8, blind: 1.5, slow: 2, tempo: 0.55, foeTempo: 0.7, zonePen: 0.3, aggro: 1.0,
   };
-  const CREATURE_BONUS = { salamander: 2, sylph: 2, golem: 2, undine: 1.5, iceguard: 1.5, familiar: 0.5 };
 
   function mageValue(m, foeCls) {
     if (m.neutralized || m.hp <= 0) return -1000;
     const useful = Math.max(0, RULES.maxMana - RULES.manaPerTurn);
     let v = m.hp + m.shield * W.shield * 0.75 + Math.min(m.mana, useful) * W.mana + Math.max(0, m.mana - useful) * 0.03;
-    for (const c of m.creatures) v += c.hp * W.crHp + (CREATURE_BONUS[c.kind] || 1);
+    for (const c of m.creatures) v += c.hp * W.crHp + creatureBonus(c);
     const s = (m.creatures[0] || m).statuses;
     if (m.statuses.frozen) v -= W.frozen;
     if (m.statuses.stun) v -= W.stun;
@@ -30,6 +29,12 @@
     if (m.statuses.slow) v -= W.slow;
     if (m.statuses.armor) v += W.armor * m.statuses.armor;
     return v;
+  }
+
+  // Ценность создания сверх здоровья: что оно делает каждый ход
+  function creatureBonus(c) {
+    const acts = c.double ? 2 : 1;
+    return 0.5 + acts * (1.5 * (c.atk || 0) + (c.burn ? 1 : 0) + (c.chill ? 1 : 0) + (c.wet ? 1 : 0) + (c.shield ? 1.2 * c.shield : 0)) + (c.noFade ? 1 : 0);
   }
 
   // Грубая оценка вреда удара/чар мощью p по магу m (без копирования партии)
@@ -63,7 +68,7 @@
     switch (r.action) {
       case 'strike': return sign * harmEstimate(r, m, p, true);
       case 'ward': return -sign * (0.6 * (p + r.elemIds.length + r.modIds.length) * (r.elements.stone ? 1.5 : 1) + ((r.elements.metal || r.elements.stone || r.mods.cold) && !m.statuses.armor ? RULES.armorDuration * 1.2 : 0));
-      case 'summon': return -sign * (0.6 * p + 2);
+      case 'summon': { const c = ENG.makeCreature(r, p); return -sign * (c.hp * W.crHp + creatureBonus(c)); }
       case 'channel': return -sign * 0.4 * Math.min(p + 2, RULES.maxMana - m.mana);
       default: return sign * harmEstimate(r, m, p, false);
     }
