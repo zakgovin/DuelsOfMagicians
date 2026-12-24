@@ -394,6 +394,8 @@
     } else if (r.kind === 'fizzle') {
       res.parts.push(r.reason);
       for (const t of group) extinguish(state, t);
+    } else if (!r.beams.length) {
+      res.parts.push('нет Фокуса — заготовка не срабатывает');
     } else {
       // лучи гасят чужие плетения на пути (в том числе Фокусы других узоров — те уже не сработают)
       let burnt = 0;
@@ -603,7 +605,7 @@
     res.closer = closer;
     res.recipe = analyze(s, g, closer);
     res.fires = res.recipe.armed;
-    res.forecast = forecast(s, g, closer);
+    res.forecast = res.fires ? forecast(s, g, closer) : null;
     return res;
   }
 
