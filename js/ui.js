@@ -640,7 +640,29 @@
     });
   }
 
+  // Обновление страницы (новая версия) не должно стирать идущую партию
+  function resumeGame(state) {
+    clearTimeout(ui.aiTimer);
+    ui.aiJob = null; ui.aiNotes = null;
+    ui.state = state;
+    state.plans = state.plans.map((pl) => (pl.skip ? pl : { tiles: [], ability: null, ready: false, skip: false }));
+    resetSelection(); ui.planner = null;
+    buildBoard();
+    show('screen-game');
+    if (state.over) { renderAll(); return; }
+    step();
+  }
+  function initHot() {
+    const hot = window.claude && window.claude.hot;
+    if (!hot) return;
+    try {
+      hot.snapshot(() => (ui.state && !ui.state.quiet ? { state: ui.state } : {}));
+      hot.ready((d) => { if (d && d.state && d.state.players && d.state.board) resumeGame(d.state); });
+    } catch (e) { /* без сохранения тоже работает */ }
+  }
+
   initMenu();
   initGameControls();
+  initHot();
   window.DOM_UI = { ui, renderAll, endTurn, undo, aiMode: () => (aiWorker ? 'worker' : aiWorker === null ? 'sync' : 'not started') };
 })();
