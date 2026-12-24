@@ -528,7 +528,8 @@
     else if (r.kind === 'fizzle') res = `<span class="bad">Рассеется: ${r.reason}.</span>`;
     else {
       const dest = r.target == null ? '' : r.harmful ? ' — в противника' : ' — на себя';
-      const fx = r.elemIds.concat(r.modIds).map((c) => `${COMPONENTS[c].name.toLowerCase()}: ${COMPONENTS[c].desc}`).join('; ');
+      // у Призыва части узора — это свойства создания, а не эффекты удара
+      const fx = r.action === 'summon' ? E.makeCreature(r, r.P).desc : r.elemIds.concat(r.modIds).map((c) => `${COMPONENTS[c].name.toLowerCase()}: ${COMPONENTS[c].desc}`).join('; ');
       res = `<span class="spell">«${esc(r.name)}»</span>${dest}${fx ? ` (${fx})` : ''}`;
     }
     const fire = r.armed ? '<span class="ok">с Фокусом — сработает в конце хода</span>' : '<b>без Фокуса — заготовка</b>: добавьте ➤ Фокус, чтобы запустить';
@@ -611,6 +612,8 @@
       <p>Между магом и полем — линия созданий (до ${RULES.maxCreatures}). Удар в мага ловит первое создание; урон сверх его здоровья проходит в мага, только если мощь ${RULES.overflowPower}+ или есть ⚡ Ускорение. Создания тают на 1 здоровья каждый ход (малые — нет). Щит в начале хода теряет половину.</p>
       <p><b>Призыв</b> = ♞ Призыв + элемент (кто придёт) + модификаторы (каким он будет). Без элемента — Жар или Холод задают огненного или ледяного духа. Здоровье = мощь узора + бонус вида. Пример: Призыв + Жар + Рост — <b>Ифрит</b>.</p>
       <table>${Object.values(E.CREATURE_BASES).map((c) => `<tr><td>${c.glyph} ${c.name}</td><td>${c.by}; ${c.hp ? `+${c.hp} здоровья; ` : ''}${c.desc}</td></tr>`).join('')}</table>
+      <p>Два элемента поровну — <b>смешанное создание</b>, трое и больше — химера. Свойства дают все элементы узора, даже если вид решил другой.</p>
+      <table>${Object.entries(E.MIXED).map(([k, v]) => `<tr><td>${v.name[2]} ${v.name[0]}</td><td>${k === 'chimera' ? 'три и больше элемента поровну' : k.split('+').map((e) => COMPONENTS[e].name.toLowerCase()).join(' + ')}; с Жаром — ${v.heat[0]}, с Холодом — ${v.cold[0]}, с Ростом — ${v.grow[0]}</td></tr>`).join('')}</table>
       <table>${Object.entries(E.CREATURE_MODS).map(([k, v]) => `<tr><td>${COMPONENTS[k].glyph} ${COMPONENTS[k].name}</td><td>${v}</td></tr>`).join('')}</table>
       <h3>Конец</h3>
       <p>Победа — здоровье противника 0 или ледяная статуя. После ${RULES.fatigueStart}-го хода — истощение: оба теряют 1, 2, 3… здоровья. Пали оба в один ход — побеждает тот, у кого осталось больше здоровья.</p>

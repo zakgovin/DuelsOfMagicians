@@ -44,32 +44,53 @@
     heat: 'огненное: +1 к урону и поджигает; элементаль становится другим существом — паровой дух, магмовый голем, огненный вихрь, раскалённый страж',
     cold: 'ледяное: студит противника — снежная дева, ледяной голем, вьюга, стылый страж',
   };
-  function creatureBase(r) {
-    let best = null, n = 0;
-    const BY = { water: 'undine', stone: 'golem', air: 'sylph', metal: 'guardian' };
-    for (const e of r.elemIds) if (r.elements[e] > n) { best = BY[e]; n = r.elements[e]; }
-    if (best) return best;
+  const BASE_BY_ELEMENT = { water: 'undine', stone: 'golem', air: 'sylph', metal: 'guardian' };
+  // Смешанные создания: два элемента поровну. [имя, род, значок]; heat/cold/grow — имя с Жаром, Холодом, Ростом.
+  // Ключ — id элементов по алфавиту. Свойства складываются из свойств обоих элементов.
+  const MIXED = {
+    'air+stone':   { name: ['Песчаный дух', 'm', '🏜'], heat: ['Пепельная буря', 'f', '🌋'], cold: ['Градовая туча', 'f', '🌨'], grow: ['Самум', 'm', '🏜'] },
+    'stone+water': { name: ['Глиняный голем', 'm', '🏺'], heat: ['Грязевой вулкан', 'm', '🌋'], cold: ['Мерзлотный голем', 'm', '🧊'], grow: ['Болотный исполин', 'm', '🧌'] },
+    'metal+stone': { name: ['Рудный голем', 'm', '⛏'], heat: ['Плавильный голем', 'm', '🌋'], cold: ['Промёрзший голем', 'm', '🧊'], grow: ['Горный исполин', 'm', '⛰'] },
+    'air+water':   { name: ['Грозовой дух', 'm', '⛈'], heat: ['Кипящий туман', 'm', '🌫'], cold: ['Метель', 'f', '🌨'], grow: ['Ураган', 'm', '🌀'] },
+    'metal+water': { name: ['Ртутный страж', 'm', '🛡'], heat: ['Кипящая ртуть', 'f', '♨'], cold: ['Инеевый страж', 'm', '❄'], grow: ['Ртутный великан', 'm', '🗽'] },
+    'air+metal':   { name: ['Вихрь клинков', 'm', '⚔'], heat: ['Вихрь искр', 'm', '🎇'], cold: ['Вихрь ледяных игл', 'm', '❄'], grow: ['Стальная буря', 'f', '🌪'] },
+    chimera:       { name: ['Химера стихий', 'f', '🐲'], heat: ['Огненная химера', 'f', '🐲'], cold: ['Ледяная химера', 'f', '🐲'], grow: ['Первозданная химера', 'f', '🐉'] },
+  };
+  // Вид создания: элемент, которого больше всего; двое поровну — смешанное; трое и больше поровну — химера
+  function creatureKind(r) {
+    const max = Math.max(0, ...r.elemIds.map((e) => r.elements[e]));
+    const top = r.elemIds.filter((e) => r.elements[e] === max).sort();
+    if (top.length === 1) return BASE_BY_ELEMENT[top[0]];
+    if (top.length === 2) return top.join('+');
+    if (top.length > 2) return 'chimera';
     if (r.mods.heat) return 'salamander';
     if (r.mods.cold) return 'icespirit';
     return 'familiar';
   }
   // Создание по узору Призыва мощью p
   function makeCreature(r, p) {
-    const kind = creatureBase(r), b = CREATURE_BASES[kind], M = r.mods;
-    const c = { kind, name: b.name, glyph: b.glyph, atk: b.atk, statuses: {} };
-    for (const k of ['wet', 'wetBonus', 'shield', 'shatter', 'sacrifice', 'burn', 'chill']) if (b[k]) c[k] = b[k];
-    let hp = p + b.hp;
-    let g = b.g, temp = null;
+    const kind = creatureKind(r), M = r.mods, mixed = MIXED[kind];
+    // Свойства дают все элементы узора, даже те, что не определили вид, — ни одно плетение не пропадает
+    const parts = r.elemIds.length ? r.elemIds.map((e) => CREATURE_BASES[BASE_BY_ELEMENT[e]]) : [CREATURE_BASES[kind]];
+    const main = mixed ? { name: mixed.name[0], g: mixed.name[1], glyph: mixed.name[2] } : CREATURE_BASES[kind];
+    const names = mixed || TEMP[kind];
+    const c = { kind, name: main.name, glyph: main.glyph, atk: 0, statuses: {} };
+    let hp = p, g = main.g, temp = null;
+    for (const b of parts) {
+      hp += b.hp; c.atk += b.atk;
+      for (const k of ['wet', 'wetBonus', 'shield', 'shatter', 'sacrifice', 'burn', 'chill']) if (b[k]) c[k] = b[k];
+    }
     const adj = [];
     if (M.heat && kind !== 'salamander') { c.atk += 1; c.burn = true; temp = 'heat'; }
     if (M.cold && kind !== 'icespirit') { c.chill = true; temp = temp ? null : 'cold'; } // жар и холод вместе погашены ещё в разборе
-    if (temp && TEMP[kind]) { [c.name, g, c.glyph] = TEMP[kind][temp]; }
+    if (temp && names) { [c.name, g, c.glyph] = names[temp]; }
     if (M.haste) { c.double = true; adj.push('haste'); }
     if (M.slow) { hp += 2; c.sacrifice = true; adj.push('slow'); }
     if (M.grow) {
       hp *= 2; c.atk += 1; c.big = true;
       // большое: своё имя (Ифрит, Титан…); у существа, уже изменённого Жаром или Холодом, — «великий»
-      if (temp && TEMP[kind]) adj.unshift('big');
+      if (temp && names) adj.unshift('big');
+      else if (mixed) { [c.name, g, c.glyph] = mixed.grow; }
       else { c.name = BIG[kind][0]; c.glyph = BIG[kind][1]; g = 'm'; }
     }
     if (M.shrink) { hp = Math.ceil(hp / 2); c.noFade = true; adj.push('shrink'); }
@@ -321,9 +342,11 @@
     return { from: [x, y], cells, target, arrow: dx < 0 ? '←' : '→' };
   }
   function elementName(r) {
-    for (const e of r.elemIds) for (const m of r.modIds) if (NAMED[`${e}+${m}`]) return NAMED[`${e}+${m}`];
-    const parts = r.elemIds.map((e) => COMPONENTS[e].name).concat(r.modIds.map((m) => COMPONENTS[m].name));
-    return parts.join(', ');
+    // узнаваемое сочетание называем по имени, остальные части узора — следом, чтобы ничего не терялось
+    let named = null;
+    for (const e of r.elemIds) for (const m of r.modIds) if (!named && NAMED[`${e}+${m}`]) named = [e, m];
+    const rest = r.elemIds.concat(r.modIds).filter((id) => !named || !named.includes(id)).map((id) => COMPONENTS[id].name);
+    return (named ? [NAMED[named.join('+')]] : []).concat(rest).join(', ');
   }
   function spellName(r) {
     if (r.kind === 'unstable') return 'Нестабильный узор';
@@ -674,7 +697,7 @@
   }
 
   const api = {
-    CREATURE_BASES, BIG, CREATURE_MODS, makeCreature, STATUS_NAMES, NEGATIVE,
+    CREATURE_BASES, MIXED, BIG, CREATURE_MODS, makeCreature, STATUS_NAMES, NEGATIVE,
     createGame, planMoves, planPlace, planUndo, planAbility, planReady, resolveRound, canPlan, canUseAbility, abilityOf,
     available, timeBudget, timeUsed, timeLeft, placeCost, zoneSurcharge, colDistance, canAfford, paySplit,
     groupAt, activeGroups, analyze, forecast, ownerOf, previewPlacement, pathBudget,

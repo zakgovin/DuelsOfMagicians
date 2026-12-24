@@ -174,6 +174,25 @@ test('Призыв + Жар + Рост — Ифрит; модификаторы 
   assert(g.double);
 });
 
+test('смешанные создания: два элемента поровну — новое существо со свойствами обоих', () => {
+  const T = (ids) => ids.map((id, x) => ({ id: 100 + x, cardId: id, owner: 0, x, y: 0 }));
+  const make = (...ids) => { const r = E.analyze(game(), T(['a_summon', ...ids, 'focus']), 0); return E.makeCreature(r, 4); };
+  const ash = make('e_stone', 'e_air', 'm_heat');
+  assert.strictEqual(ash.name, 'Пепельная буря');
+  assert(ash.burn && ash.shield && ash.wetBonus, 'свойства вихря и голема');
+  assert.strictEqual(ash.maxHp, 4 + 4, 'бонус камня не пропал');
+  // порядок выкладки не влияет
+  assert.strictEqual(make('e_air', 'e_stone', 'm_heat').name, ash.name);
+  // одного элемента больше — вид его, но свойства второго остаются
+  const g = make('e_stone', 'e_stone', 'e_water');
+  assert.strictEqual(g.name, 'Голем');
+  assert(g.wet && g.shield);
+  assert.strictEqual(make('e_stone', 'e_air', 'e_water').kind, 'chimera');
+  // у каждой пары элементов есть имя
+  const el = ['e_water', 'e_stone', 'e_air', 'e_metal'];
+  for (const a of el) for (const b of el) if (a !== b) for (const m of [[], ['m_heat'], ['m_cold'], ['m_grow'], ['m_heat', 'm_grow']]) assert(make(a, b, ...m).name, a + b + m);
+});
+
 test('луч гасит чужие плетения на пути; погашенный Фокус не даёт узору сработать', () => {
   const s = game();
   // у игрока 0 инициатива: его узор мощью 6 (гасит 3) срабатывает первым
