@@ -15,7 +15,7 @@
   // модификаторы меняют существо от базового. hp — бонус к здоровью (здоровье = мощь + hp), atk — урон в начале хода.
   const CREATURE_BASES = {
     undine:     { name: 'Ундина', g: 'f', glyph: '🧜', hp: 0, atk: 0, wet: true, by: 'вода', desc: 'мочит противника' },
-    golem:      { name: 'Голем', g: 'm', glyph: '🗿', hp: 4, atk: 1, shield: 1, shatter: true, by: 'камень', desc: '+1 к щиту хозяина и 1 урона; стоя первым, рассыпается от холода и удара мощью 8+' },
+    golem:      { name: 'Голем', g: 'm', glyph: '🗿', hp: 4, atk: 1, shield: 1, shatter: true, by: 'камень', desc: '+1 к щиту хозяина и 1 урона; хрупкий: +3 урона от холода и ударов мощью 8+' },
     sylph:      { name: 'Сильф', g: 'm', glyph: '🌪', hp: 0, atk: 1, wetBonus: true, by: 'воздух', desc: '1 урона (2 — мокрому)' },
     guardian:   { name: 'Железный страж', g: 'm', glyph: '🛡', hp: 3, atk: 0, sacrifice: true, by: 'металл', desc: 'встаёт первым и держит удары' },
     salamander: { name: 'Саламандра', g: 'f', glyph: '🦎', hp: 0, atk: 1, burn: true, by: 'Жар (без элемента)', desc: '1 урона и горение' },
@@ -75,7 +75,7 @@
     const main = mixed ? { name: mixed.name[0], g: mixed.name[1], glyph: mixed.name[2] } : CREATURE_BASES[kind];
     const names = mixed || TEMP[kind];
     const c = { kind, name: main.name, glyph: main.glyph, atk: 0, statuses: {} };
-    let hp = p, g = main.g, temp = null;
+    let hp = Math.ceil(p * RULES.summonMul), g = main.g, temp = null;
     for (const b of parts) {
       hp += b.hp; c.atk += b.atk;
       for (const k of ['wet', 'wetBonus', 'shield', 'shatter', 'sacrifice', 'burn', 'chill']) if (b[k]) c[k] = b[k];
@@ -98,6 +98,7 @@
     if (words.length) c.name = words.join(' ') + ' ' + c.name.charAt(0).toLowerCase() + c.name.slice(1);
     c.name = c.name.charAt(0).toUpperCase() + c.name.slice(1);
     c.hp = c.maxHp = Math.max(1, hp);
+    c.fresh = true;   // в первое начало хода ещё не тает
     c.desc = creatureDesc(c);
     return c;
   }
@@ -109,7 +110,7 @@
     if (c.wet) d.push('мочит противника');
     if (c.shield) d.push(`+${c.shield} к щиту хозяина`);
     if (c.sacrifice) d.push('встаёт первым');
-    if (c.shatter) d.push('рассыпается от холода и мощи 8+');
+    if (c.shatter) d.push(`хрупкое: +${RULES.brittleDamage} урона от холода и ударов мощью ${RULES.overflowPower}+`);
     d.push(c.noFade ? 'не тает' : 'тает на 1 за ход');
     return d.join('; ');
   }
@@ -377,8 +378,10 @@
     }
     if (m.creatures.length) {
       const c = m.creatures[0];
-      const d = Math.min(c.hp, left);
-      c.hp -= d; left -= d;
+      const extra = o.brittle ? RULES.brittleDamage : 0;   // лишний урон хрупкому в мага не проходит
+      const d = Math.min(c.hp, left + extra);
+      if (extra) out.push(`${c.name}: хрупкость +${extra}`);
+      c.hp -= d; left = Math.max(0, left - d);
       if (c.hp <= 0) { out.push(`${c.name} погибает, приняв ${d}`); m.creatures.shift(); }
       else out.push(`${c.name} принимает ${d}`);
       if (left > 0 && !o.overflow && (o.power || 0) < RULES.overflowPower) { out.push(`остаток ${left} гаснет на создании`); return; }
@@ -391,7 +394,7 @@
   function applyCold(state, mi, b, strong, p, out) {
     const m = state.players[mi], s = b.statuses;
     if (s.frozen) {
-      if (b !== m) { out.push(`${b.name} обращается в лёд и рассыпается`); m.creatures = m.creatures.filter((c) => c !== b); }
+      if (b !== m) out.push(`${b.name}: лёд держит`);
       else if (p >= RULES.statuePower) { m.statuses = { statue: 1 }; m.neutralized = true; out.push('обращён в ледяную статую!'); }
       else out.push(`лёд держит (статуя — от мощи ${RULES.statuePower}+)`);
       return;
@@ -403,10 +406,12 @@
   function applyHit(state, r, mi, p, dmgOn, out) {
     const m = state.players[mi];
     const E = r.elements, M = r.mods;
-    // Голем впереди рассыпается от холода и мощного удара
-    const front = m.creatures[0];
-    if (front && front.shatter && (M.cold || p >= RULES.overflowPower)) { out.push(`${front.name} рассыпается`); m.creatures.shift(); }
+    // Первое создание принимает и урон, и все эффекты; маг за ним защищён от чар
     const b = bearerOf(m), s = b.statuses;
+    // Хрупкость: каменные создания — от холода и мощных ударов, замороженные — от холода
+    const brittle = b !== m && ((b.shatter && (M.cold || p >= RULES.overflowPower)) || (s.frozen && !!M.cold));
+    // Замедление и ослепление у создания — оно пропускает своё следующее действие
+    const hinder = (text) => { addStatus(b, 'stun', 1); out.push(`${b.name}: ${text}, пропустит действие`); };
     const riders = r.S >= RULES.minStatusSize;
     const tag = (t) => out.push(b === m ? t : `${b.name}: ${t}`);
     let dmg = dmgOn ? Math.ceil(p * RULES.strikeMul) : 0;
@@ -419,15 +424,16 @@
     // Молния (воздух + ускорение): по мокрому вдвое и оглушение
     if (E.air && M.haste && s.wet) { dmg *= 2; tag('разряд по мокрому ×2'); if (riders) { addStatus(b, 'stun', 1); tag('оглушён'); } }
     if (M.heat) {
-      if (s.wet) { delete s.wet; if (riders) { addStatus(m, 'blind', RULES.blindDuration); out.push('пар: ослеплён'); } }
+      if (s.wet) { delete s.wet; if (riders) { if (b !== m) hinder('пар слепит'); else { addStatus(m, 'blind', RULES.blindDuration); out.push('пар: ослеплён'); } } }
       else if (s.chill || s.frozen) { delete s.chill; delete s.frozen; if (dmgOn) dmg += 2; tag('лёд растоплен'); }
       else { if (dmgOn) dmg += 2; if (riders) { addStatus(b, 'burn', E.stone ? RULES.magmaBurnDuration : RULES.burnDuration); tag(E.stone ? 'долгое горение (магма)' : 'горение'); } }
     }
     if (E.water && !M.heat && riders && !(M.cold)) { addStatus(b, 'wet', RULES.wetDuration); if (s.burn) delete s.burn; tag('мокрый'); }
     if (M.cold) { if (dmgOn) dmg += 1; if (riders) applyCold(state, mi, b, !!E.water, p, out); }
-    if (M.slow && riders && !m.neutralized) { addStatus(m, 'slow', RULES.slowDuration + 1); /* +1: начало следующего хода уже снимет одну ступень */ out.push('скованность: −1 время в следующий ход'); }
+    if (M.slow && riders && b !== m) hinder('скованность');
+    else if (M.slow && riders && !m.neutralized) { addStatus(m, 'slow', RULES.slowDuration + 1); /* +1: начало следующего хода уже снимет одну ступень */ out.push('скованность: −1 время в следующий ход'); }
     if (m.neutralized) return;
-    if (dmgOn) dealDamage(state, mi, dmg, { pierce, noArmor, overflow, attacker: r.closer, power: p }, out);
+    if (dmgOn) dealDamage(state, mi, dmg, { pierce, noArmor, overflow, attacker: r.closer, power: p, brittle }, out);
     if (pierce && dmgOn && dmg > 0) out.push('мимо щита');
   }
   function applyWard(state, r, mi, p, out) {
@@ -585,9 +591,10 @@
     const out = [];
     if (ab.id === 'downpour') {
       const wasWet = !!ob.statuses.wet;
-      addStatus(ob, 'wet', RULES.wetDuration); addStatus(p, 'wet', RULES.wetDuration);
-      delete p.statuses.burn;
-      out.push('оба мага мокрые');
+      // мокнет тот, кто стоит первым: создание прикрывает мага и от дождя
+      const own = bearerOf(p);
+      for (const b of [ob, own]) { addStatus(b, 'wet', RULES.wetDuration); delete b.statuses.burn; }
+      out.push(`мокрые: ${who(p, own)} и ${who(o, ob)}`);
       if (wasWet) dealDamage(state, opp(pi), 2, { attacker: pi, power: 2 }, out);
     }
     log(state, `✧ ${p.name}: «${ab.name}» — ${out.join(', ')}.`, 'ability');
@@ -633,7 +640,7 @@
       for (const k of ['wet', 'burn', 'chill', 'blind', 'armor', 'slow']) if (b.statuses[k]) { b.statuses[k]--; if (!b.statuses[k]) delete b.statuses[k]; }
     }
     // элементали тают: −1 здоровья в начале каждого хода
-    for (const c of m.creatures) if (!c.noFade) c.hp -= 1;
+    for (const c of m.creatures) { if (!c.noFade && !c.fresh) c.hp -= 1; delete c.fresh; }
     m.creatures = m.creatures.filter((c) => { if (c.hp <= 0) { out.push(`${c.name} истаял`); return false; } return true; });
     for (const c of m.creatures.slice()) {
       if (c.statuses.frozen === 1) delete c.statuses.frozen;
@@ -646,8 +653,8 @@
         if (c.chill && !tb.statuses.chill && !tb.statuses.frozen) { addStatus(tb, 'chill', RULES.chillDuration); out.push(`${c.name} студит ${who(o, tb)}`); }
         if (c.atk) {
           hit(c.atk + (c.wetBonus && tb.statuses.wet ? 1 : 0));
-          const nb = bearerOf(o);
-          if (c.burn && !nb.statuses.wet && !(nb === o && o.statuses.armor)) addStatus(nb, 'burn', RULES.burnDuration);
+          // горит тот, кто принял удар; если он погиб, на мага огонь не перекидывается
+          if (c.burn && tb.hp > 0 && !tb.statuses.wet && !(tb === o && o.statuses.armor)) addStatus(tb, 'burn', RULES.burnDuration);
         }
       }
     }

@@ -19,7 +19,13 @@
     const useful = RULES.manaPerTurn ? Math.max(0, RULES.maxMana - RULES.manaPerTurn) : RULES.maxMana;
     let v = m.hp + m.shield * W.shield * 0.75 + Math.min(m.mana, useful) * W.mana + Math.max(0, m.mana - useful) * 0.03;
     for (const c of m.creatures) v += c.hp * W.crHp + creatureBonus(c);
-    const s = (m.creatures[0] || m).statuses;
+    const s = m.statuses;
+    // статусы на создании: оно пропустит действие или понемногу теряет здоровье
+    for (const c of m.creatures) {
+      if (c.statuses.frozen || c.statuses.stun) v -= 0.5 + creatureBonus(c) * 0.7;
+      if (c.statuses.burn) v -= 0.5 * c.statuses.burn;
+      if (c.statuses.chill || c.statuses.wet) v -= 0.5;
+    }
     if (m.statuses.frozen) v -= W.frozen;
     if (m.statuses.stun) v -= W.stun;
     if (s.chill) v -= W.chill;
@@ -56,7 +62,7 @@
     if (m.shield && !pierce) dmg -= Math.min(m.shield, dmg) * 0.6;
     if (m.creatures.length && !M.haste && p < RULES.overflowPower) dmg = 0.6 * Math.min(dmg, m.creatures[0].hp);
     else if (m.creatures.length) dmg = Math.max(0, dmg - m.creatures[0].hp) + 0.6 * Math.min(dmg, m.creatures[0].hp);
-    let v = dmg + extra;
+    let v = dmg + (b === m ? extra : extra * 0.4);   // эффекты на создании стоят меньше, чем на маге
     if (dmgOn && m.hp - dmg <= 0) v += 200;
     return v;
   }

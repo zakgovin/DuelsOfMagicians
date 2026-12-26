@@ -164,7 +164,7 @@ test('Призыв + Жар + Рост — Ифрит; модификаторы 
   end(s);
   const c = s.players[0].creatures[0];
   assert.strictEqual(c.name, 'Ифрит', lastSpell(s));
-  assert.strictEqual(c.maxHp, (D.RULES.power(4) + 2) * 2);   // мощь 8, рост — ×2
+  assert.strictEqual(c.maxHp, Math.ceil((D.RULES.power(4) + 2) * D.RULES.summonMul) * 2);   // мощь 8, рост — ×2
   assert.strictEqual(c.atk, 2);
   const t = game();
   plan(t, 0, 'a_summon', 0, 4); plan(t, 0, 'e_stone', 1, 4); plan(t, 0, 'm_haste', 2, 4); plan(t, 0, 'focus', 3, 4);
@@ -180,7 +180,7 @@ test('смешанные создания: два элемента поровн�
   const ash = make('e_stone', 'e_air', 'm_heat');
   assert.strictEqual(ash.name, 'Пепельная буря');
   assert(ash.burn && ash.shield && ash.wetBonus, 'свойства вихря и голема');
-  assert.strictEqual(ash.maxHp, 4 + 4, 'бонус камня не пропал');
+  assert.strictEqual(ash.maxHp, 4 * D.RULES.summonMul + 4, 'бонус камня не пропал');
   // порядок выкладки не влияет
   assert.strictEqual(make('e_air', 'e_stone', 'm_heat').name, ash.name);
   // одного элемента больше — вид его, но свойства второго остаются
@@ -191,6 +191,34 @@ test('смешанные создания: два элемента поровн�
   // у каждой пары элементов есть имя
   const el = ['e_water', 'e_stone', 'e_air', 'e_metal'];
   for (const a of el) for (const b of el) if (a !== b) for (const m of [[], ['m_heat'], ['m_cold'], ['m_grow'], ['m_heat', 'm_grow']]) assert(make(a, b, ...m).name, a + b + m);
+});
+
+test('создание прикрывает мага от всех эффектов: ни одно сочетание Призыва не пропускает статус', () => {
+  const el = ['e_water', 'e_stone', 'e_air', 'e_metal'], mods = ['m_heat', 'm_cold', 'm_haste', 'm_slow', 'm_grow', 'm_shrink'];
+  const hits = [['a_strike', 'm_cold'], ['a_strike', 'e_water', 'm_cold'], ['m_cold'], ['a_strike', 'm_slow'], ['a_strike', 'm_heat'], ['a_strike', 'e_water']];
+  for (const a of el) for (const b of el) for (const m of mods) for (const h of hits) {
+    const s = E.createGame({ grimoires: [ALL, ALL], players: [{ name: 'A', cls: 'elemental' }, { name: 'B', cls: 'elemental' }], seed: 1, first: 0 });
+    const put = (o, ids, y) => ids.forEach((id, i) => { const x = o ? 12 - i : i; s.board[y * 13 + x] = { id: s.nextTileId++, cardId: id, owner: o, x, y, burnt: false }; });
+    put(0, ['a_summon', a, ...(b === a ? [] : [b]), m, 'focus'], 4); end(s);
+    const me = s.players[0];
+    assert(me.creatures.length === 1 && !Object.keys(me.statuses).length && me.hp === MAX, 'призыв не вредит хозяину');
+    me.creatures[0].statuses.wet = 2;
+    put(1, [...h, 'focus'], 7); end(s);
+    assert.deepStrictEqual(me.statuses, {}, `${a}+${b}+${m} против ${h}: ${lastSpell(s)}`);
+    assert.strictEqual(me.hp, MAX);
+  }
+});
+
+test('каменное создание не рассыпается от чар, а получает лишний урон; новое не тает сразу', () => {
+  const s = game();
+  plan(s, 0, 'a_summon', 0, 4); plan(s, 0, 'e_stone', 1, 4); plan(s, 0, 'focus', 2, 4);
+  end(s);
+  const c = s.players[0].creatures[0];
+  assert.strictEqual(c.hp, c.maxHp, 'в первый ход не тает');
+  plan(s, 1, 'm_cold', 12, 6); plan(s, 1, 'focus', 11, 6);
+  end(s);
+  assert(s.players[0].creatures.includes(c), lastSpell(s));
+  assert.strictEqual(c.hp, c.maxHp - 1);
 });
 
 test('луч гасит чужие плетения на пути; погашенный Фокус не даёт узору сработать', () => {
